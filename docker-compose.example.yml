@@ -1,0 +1,18 @@
+# Copy to docker-compose.yml, put your API key in .env next to it, then: docker compose up -d --build
+services:
+  crate:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    volumes:
+      - ./data:/data   # picks, marks, settings, previews and covers
+    environment:
+      - TZ=America/New_York   # the schedule uses this clock
+      # The model that chooses from the shortlist. Any OpenAI-compatible API works; OpenRouter
+      # gives you most models with one key (openrouter.ai/keys). See "Choosing a model" in the README.
+      - CRATE_BASE_URL=https://openrouter.ai/api/v1
+      - CRATE_API_KEY=${CRATE_API_KEY:?Put CRATE_API_KEY=... in .env next to this file}
+      - CRATE_MODEL=anthropic/claude-haiku-5.5   # or anthropic/claude-sonnet-5.5 for richer write-ups
+      # No model at all: Crate chooses from the shortlist on its own.
+      # - CRATE_BACKEND=none
