@@ -9,6 +9,7 @@ schedule.json
 got.json
 picks/
 previews/
+art/
 *.tmp
 
 # Local Claude Code settings
@@ -21,3 +22,8 @@ __pycache__/
 # Accounts (tokens, passwords) and unsent listens
 settings.json
 listens.pending.json
+
+# Docker
+docker-compose.yml
+data/
+cache.json

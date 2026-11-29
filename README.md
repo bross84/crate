@@ -4,15 +4,26 @@ A small self-hosted web page that suggests albums you probably haven't heard, ba
 
 ![Crate showing a table of sample album picks, with Boris marked Got (green), Low loved and Khruangbin passed (grey). Slint is highlighted in blue while its preview plays. The side column has search and the preview playlist with album covers, and the player bar along the bottom is playing Slint's Breadcrumb Trail](docs/screenshot-playlist.png)
 
-Press **Dig up new picks** and Crate runs your prompt through an AI model: [Claude Code](https://claude.com/claude-code) by default, or any OpenAI-compatible model (OpenRouter, OpenAI, Ollama, LM Studio) if you bring your own key. The model reads your [ListenBrainz](https://listenbrainz.org/) listening history, finds similar artists, checks your [Navidrome](https://www.navidrome.org/) library so it skips albums you already own, and returns a table of 10 picks. Each pick has Bandcamp and YouTube search links so you can preview it.
+Press **Dig up new picks** and Crate starts from a rotating handful of artists in your listening history on [ListenBrainz](https://listenbrainz.org/) or [Koito](https://koito.io), finds their neighbours, skips anything in your [Navidrome](https://www.navidrome.org/) library or suggested before, and builds a shortlist of real albums. An AI model ([Claude Code](https://claude.com/claude-code) by default, or any OpenAI-compatible model if you bring your own key) chooses 10 from the shortlist and says why each one fits. You can also run Crate with no model at all. Each pick has Bandcamp and YouTube search links so you can preview it.
+
+Every list mixes three kinds of pick:
+
+- **Close matches** (5): albums by artists near the ones you play.
+- **Deep cuts** (3): small artists, with few ListenBrainz listeners, and overlooked albums by artists you play a lot.
+- **Wildcards** (2): a random draw from further out, so each list has some surprises.
+
+See [How picks are chosen](#how-picks-are-chosen).
 
 Then mark each pick:
 
 - **Got**: you picked it up. The row turns green.
 - **♥**: it really stood out. The row is highlighted.
+- **Want**: you'd like to pick it up later. The row turns amber and the album goes on your wishlist.
 - **Pass**: you previewed it and it's not for you. The row turns grey.
 
-Your marks are fed back into every future run. Loved albums count most, Got albums count as liked, and passed albums are a mild "less of this" hint. Marked albums and anything from the last 12 runs are never suggested again.
+Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist.
+
+Your marks are fed back into every future run. Loved albums count most, Got and Want albums count as liked, and passed albums are a mild "less of this" hint. Marked albums and anything from the last 12 runs are never suggested again.
 
 Each list also gets a **preview playlist**: after a run, Crate downloads the 2 most popular songs from each album and plays them in a player at the bottom of the page. Press **▶ Play all** under **Playlist** in the sidebar for all of them, **▶ Play** on a row for one album, or a song in the playlist to start there, and mark albums as you listen. Albums you've marked Got or Pass are skipped. The player works with your computer's media keys and media controls. See [Preview playlists](#preview-playlists).
 
@@ -22,92 +33,96 @@ On a phone, the playlist comes first and the picks turn into cards. On an iPhone
 
 Use **Search** in the sidebar to find a pick across all your lists, by artist, album, year or any word in the description.
 
-To tidy up the sidebar, open a list and press **Archive this list**. Archived lists move to a collapsed "Archived" section, still show up in searches, and still count as suggested, so they won't come back. From there you can **Restore** a list or **Delete** it permanently. Deleting a list keeps your Got, ♥ and Pass marks.
+To tidy up the sidebar, open a list and press **Archive this list**. Archived lists move to a collapsed "Archived" section, still show up in searches, and still count as suggested, so they won't come back. From there you can **Restore** a list or **Delete** it permanently. Deleting a list keeps your Got, ♥, Want and Pass marks.
 
 To get new picks without pressing the button, open **Settings** (under the button) and set the **Schedule**: pick the days and a time, and Crate digs up picks on its own while it's running. Times use the server's clock.
 
 ## How it works
 
-- `app.py`: a FastAPI server that serves the page, stores your prompt, marks and schedule, and starts each run, either when you press the button or on schedule. Each run is saved to `picks/YYYY-MM-DD_HHMM.md`, and archived lists move to `picks/archive/`.
+- `app.py`: a FastAPI server that serves the page, stores your prompt, marks and schedule, and starts each run, either when you press the button or on schedule. Each run is saved to `picks/YYYY-MM-DD_HHMM.md`, with a `.json` file next to it holding the run's seeds and shortlist. Archived lists move to `picks/archive/`.
+- `discover.py`: finds the candidates (see below). `uv run discover.py` does a dry run that prints a shortlist without saving anything.
 - `previews.py`: builds each list's preview playlist with [yt-dlp](https://github.com/yt-dlp/yt-dlp) (see below).
-- `agent.py`: the runner for the `openai` backend. Crate starts the MCP servers itself and passes tool calls between them and the model.
 - `index.html`: the picks page, and `settings.html`: the prompt, schedule and accounts. Plain HTML with no build step.
-- The prompt the model gets is your `prompt.md`, followed by your recent picks, then your loved, got and passed albums.
+- `listenbrainz_mcp.py` and `.mcp.example.json`: not used by Crate itself. They're MCP servers for your own Claude Code sessions in this folder, if you want to dig through your listening by hand.
 
-Either way, the model can only use the Navidrome, ListenBrainz and Last.fm tools: no shell, file edits or web access.
+The model gets no tools: everything it needs is in its prompt, and it can only choose albums from the shortlist. Crate writes the table itself, so album titles and years always come from ListenBrainz or MusicBrainz, never from the model's memory.
+
+## How picks are chosen
+
+1. **Seeds.** From your ListenBrainz or Koito history (your choice in Settings), Crate draws 11 artists: 3 you've played this month or quarter, 3 from picks you marked ♥, Got or Want, 3 from your all-time top 30 and 2 from further down your all-time list. The draw is weighted but random, and a seed sits out the next 2 runs, so each run starts somewhere new. When ListenBrainz knows no similar artists for a seed, a stand-in from the same group takes its place.
+2. **Neighbours.** ListenBrainz's similar artists for each seed (this part needs no ListenBrainz account). Crate then takes a few of the lesser-known neighbours and adds *their* neighbours too. That second step is where most deep cuts come from.
+3. **Filters.** Out go artists you already listen to, own or marked, artists from the last 12 runs, albums in your Navidrome library, and every album suggested before.
+4. **Slots.** Candidates are taken from each seed's neighbours in turn, so one corner of your taste doesn't crowd out the rest, and no more than 3 shortlist albums come from the same seed. Deep cuts are artists in the bottom quarter of the candidates by listeners (and never more than 8,000). Overlooked albums are albums you haven't played by artists in your top 80, skipping each artist's best-known album.
+5. **Choosing.** The model gets about 30 candidates, your prompt and your marks, and chooses 5 close matches, 3 deep cuts and 2 wildcards. If the model step fails, or with `CRATE_BACKEND=none`, Crate takes the top of each slot and writes a short reason itself.
+
+The numbers are at the top of `discover.py`.
 
 ## Requirements
 
-- [uv](https://docs.astral.sh/uv/) (installs the Python dependencies automatically)
-- Node.js (`npx`), for the Navidrome MCP server. yt-dlp also needs it to get past YouTube's JavaScript checks when downloading previews.
-- A Navidrome server
-- A free [ListenBrainz](https://listenbrainz.org/) account with your listens in it. Navidrome can scrobble to ListenBrainz (turn it on under Personal in its web UI), and ListenBrainz can [import your Last.fm history](https://listenbrainz.org/settings/import/).
-- Optional: a [Last.fm API account](https://www.last.fm/api/account/create), for Last.fm history and scrobbling.
-- One of:
-  - [Claude Code](https://claude.com/claude-code), installed and logged in (`claude` on your PATH), for the default backend
-  - An API key for any OpenAI-compatible provider, or a local model server, for the `openai` backend
-
-## MCP servers
-
-Crate gives the model three [MCP](https://modelcontextprotocol.io/) servers. Their commands are in `.mcp.example.json` (or your own `.mcp.json`, if you have one), and your accounts come from the settings page:
-
-| Server | Package | What the model uses it for |
-|---|---|---|
-| `navidrome` | [navidrome-mcp](https://github.com/Blakeem/Navidrome-MCP) (npm) | Searching your library, so it skips albums you already own |
-| `listenbrainz` | `listenbrainz_mcp.py` (in this repo) | Your listening history, similar artists, and artists' albums |
-| `lastfm` | [lastfm-mcp](https://pypi.org/project/lastfm-mcp/) (PyPI) | Optional. Last.fm history and similar artists, if you have an API key |
-
-`npx` and `uv` downloads them the first time a run starts, so the first run takes a little longer.
-
-On each run, Crate writes a private temporary MCP config with your saved accounts filled in and runs the model with only those servers. Last.fm is left out when there's no API key, and Navidrome when there's no address.
-
-The ListenBrainz token is optional, but worth adding (it's on your [ListenBrainz settings page](https://listenbrainz.org/settings/)). With it, an artist's albums are ranked by how much people listen to them, preview songs are picked better, and Crate can scrobble. Without it, albums come from MusicBrainz, ordered by year.
-
-ListenBrainz stats cover calendar periods (`this_month`, `quarter`, `this_year`, `all_time`, ...), not rolling windows. The tools default to `all_time`, and the model can look at shorter periods to see what you're into lately. New accounts and fresh imports can take a day or so before stats appear.
+- [uv](https://docs.astral.sh/uv/) (installs the Python dependencies automatically), or Docker
+- Node.js, for yt-dlp, which uses it to get past YouTube's JavaScript checks when downloading previews (the Docker image includes it)
+- Your listening history in one of:
+  - A free [ListenBrainz](https://listenbrainz.org/) account, with its token (on your [ListenBrainz settings page](https://listenbrainz.org/settings/)). Navidrome can scrobble to ListenBrainz (turn it on under Personal in its web UI), and ListenBrainz can [import your Last.fm history](https://listenbrainz.org/settings/import/). New accounts and fresh imports can take a day or so before stats appear.
+  - A self-hosted [Koito](https://koito.io) server and an API key from it (Koito: Settings → API Keys). Koito can import from Last.fm, ListenBrainz, Maloja and Spotify. Adding a token from a free ListenBrainz account too is worth it: without one, Crate can't rank an artist's albums by popularity, so it takes them from MusicBrainz instead, which is slower.
+- Optional: a Navidrome server, so Crate skips albums you own
+- Optional, for the model step: [Claude Code](https://claude.com/claude-code), or an API key for any OpenAI-compatible provider, or a local model server
 
 ## Setup
+
+**With Docker:**
 
 ```sh
 git clone https://github.com/bross84/crate.git
 cd crate
-
-# 1. Pick a backend (see "Choosing a model" below). The default, Claude Code,
-#    needs nothing here. For your own model/key:
-#    cp .env.example .env && $EDITOR .env
-
-# 2. Start Crate
-uv run app.py
+cp docker-compose.example.yml docker-compose.yml
+echo "CRATE_API_KEY=your-openrouter-key" > .env       # from openrouter.ai/keys
+docker compose up -d --build
 ```
+
+The container uses an OpenAI-compatible API for the model step: OpenRouter with Claude Haiku 5.5 as set up in the example, which costs well under a cent a run. Change `CRATE_BASE_URL` and `CRATE_MODEL` for another provider or a local Ollama, or set `CRATE_BACKEND=none` and leave out the key. Your picks, marks, settings, previews and covers go in `./data`. Set `TZ` in the compose file so the schedule uses your clock. The container checks for a newer yt-dlp each time it starts.
+
+To use Claude Code in the container instead, build with `--build-arg INSTALL_CLAUDE=true`, set `CRATE_BACKEND=claude`, and pass `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
+
+**Without Docker:**
+
+```sh
+git clone https://github.com/bross84/crate.git
+cd crate
+# Optional: cp .env.example .env && $EDITOR .env   (see "Choosing a model")
+uv run --upgrade-package yt-dlp app.py
+```
+
+To keep it running in the background, see `crate.service.example` for a systemd user service. Personal files go in the project folder, or in `CRATE_DATA` if you set it.
 
 Open <http://localhost:8095> and go to **Settings** (under the button):
 
-1. Under **Accounts**, enter your ListenBrainz username and token, and optionally your Navidrome login and your Last.fm details (see below). Press **Test** on each, then **Save accounts**. They're saved in `settings.json` (readable only by you), and tokens and passwords aren't shown on the page again.
+1. Under **Accounts**, choose where picks start from (ListenBrainz or Koito) and enter that account, and optionally your Navidrome login and a Discogs token. Press **Test** on each, then **Save accounts**. They're saved in `settings.json` (readable only by you), and tokens and passwords aren't shown on the page again.
 2. Edit the prompt if you like and press **Save prompt**. It starts from `prompt.example.md` and is saved to `prompt.md`.
 
-If you already have a `.mcp.json` with your accounts in it, Crate copies them into `settings.json` the first time it starts. After that, `settings.json` is what runs use; `.mcp.json` is only read for the server commands, and for your own `claude` sessions in this folder.
+Album covers in the picks and the playlist come from the Cover Art Archive (MusicBrainz). When it has none, Crate tries Discogs if you've saved a personal access token, which you can generate on your [Discogs developer settings](https://www.discogs.com/settings/developers) page. Crate downloads each cover once and keeps it in `art/`.
 
-To keep Crate running in the background, see `crate.service.example` for a systemd user service. Crate has to be running for scheduled runs to happen.
+Crate has to be running for scheduled runs to happen.
 
 ## Choosing a model
 
-Crate's backend is set with `CRATE_*` settings, either in a `.env` file (copy `.env.example`) or as environment variables. Environment variables win over `.env`. Restart Crate after changing them.
+Set `CRATE_BACKEND` and friends in a `.env` file (copy `.env.example`), as environment variables, or in `docker-compose.yml`. Environment variables win over `.env`. Restart Crate after changing them.
 
-**Claude Code (default).** Nothing to set. Uses your Claude Code login. Optional:
-- `CRATE_CLAUDE_MODEL`: a model name for Claude Code's `--model` flag, e.g. `claude-sonnet-5-5`.
+**Claude Code (default without Docker).** Uses your Claude Code login. Optional:
+- `CRATE_CLAUDE_MODEL`: a model name for Claude Code's `--model` flag, e.g. `claude-haiku-5-5`. Choosing from a shortlist is a light job, so a small, fast model does fine.
 - `ANTHROPIC_API_KEY`: bill an Anthropic API key instead of a Claude subscription.
 
-**Any OpenAI-compatible model (bring your own key).** Set:
+**Any OpenAI-compatible model (bring your own key; the default in Docker).** Set:
 
 ```sh
 CRATE_BACKEND=openai
 CRATE_BASE_URL=https://openrouter.ai/api/v1   # or OpenAI, Ollama, LM Studio: see .env.example
 CRATE_API_KEY=your-key                        # local servers accept any value
-CRATE_MODEL=provider/model-name
+CRATE_MODEL=anthropic/claude-haiku-5.5         # any model slug from openrouter.ai/models
 ```
 
-Claude Code isn't needed for this backend. Crate runs the same MCP servers itself.
+A run is a single request with no tool calls, so it's cheap, and small local models handle it.
 
-A run makes many ListenBrainz and Navidrome tool calls, so the model needs to be good at tool calling. Small local models often lose track partway through or return a broken table. With paid APIs, each run costs money: every tool call sends the conversation back to the model.
+**No model.** `CRATE_BACKEND=none`. Crate takes the top of each slot itself, with short reasons like "Close to Rorcal and Cult of Luna (post-metal, sludge metal)".
 
 ## Preview playlists
 
@@ -121,10 +136,7 @@ A playlist takes a few minutes to build, and the page shows songs as they arrive
 
 `crate.service.example` starts Crate with `uv run --upgrade-package yt-dlp app.py`, which checks for a newer yt-dlp on every start. Do the same if you start Crate by hand.
 
-**Scrobbling.** The player can scrobble what you hear to ListenBrainz, Last.fm or both. The song shows as playing now when it starts, and a listen is recorded once you've heard half of it or 4 minutes, whichever comes first. Listens are sent by Crate's server, so your tokens never reach the browser. If a service is down, its listens are kept in `listens.pending.json` and retried every 10 minutes, with the time you actually heard them (Last.fm only takes scrobbles up to two weeks old). Each service has its own on/off switch under **Accounts** in Settings.
-
-- **ListenBrainz:** on as soon as your token is saved.
-- **Last.fm:** create an [API account](https://www.last.fm/api/account/create) (any name and description; leave the callback URL blank), and save its API key and shared secret in Settings. Then press **Connect Last.fm** and allow Crate on the Last.fm page that opens; it sends you back to Settings. Crate keeps the session Last.fm gives it in `settings.json`. Keep in mind that scrobbled previews become part of the listening history future picks are based on.
+**Scrobbling.** The player scrobbles what you hear to ListenBrainz and Koito, whichever you've set up (each has an on/off switch under **Accounts** in Settings). The song shows as playing now when it starts, and a listen is recorded once you've heard half of it or 4 minutes, whichever comes first. Listens are sent by Crate's server, so your tokens never reach the browser. If a service is down, listens are kept in `listens.pending.json` and retried every 10 minutes, with the time you actually heard them. Keep in mind that scrobbled previews become part of the listening history future picks are based on.
 
 Matching isn't perfect: now and then a song is the wrong version or the wrong band.
 
@@ -135,7 +147,7 @@ Near the top of `app.py`:
 | Setting | Default | What it does |
 |---|---|---|
 | `PORT` | `8095` | The port the page is served on |
-| `HISTORY_RUNS` | `12` | How many past runs the model sees, so it doesn't repeat itself |
+| `HISTORY_RUNS` | `12` | Artists from this many recent runs aren't suggested again (albums never are) |
 | `TIMEOUT_SECONDS` | `900` | How long a run can take before it's stopped |
 | `SONGS_PER_ALBUM` (in `previews.py`) | `2` | How many songs per pick go in the preview playlist |
 
@@ -144,4 +156,4 @@ The server listens on all network interfaces and has no login: anyone who can op
 ## Your data stays local
 
 These files hold credentials or personal listening data. They're git-ignored and never committed:
-`settings.json`, `.mcp.json`, `.env`, `prompt.md`, `marks.json`, `schedule.json`, `listens.pending.json`, `picks/`, `previews/`.
+`settings.json`, `.env`, `prompt.md`, `marks.json`, `schedule.json`, `listens.pending.json`, `cache.json`, `picks/`, `previews/`, `art/`, and `data/` when you run Crate in Docker.

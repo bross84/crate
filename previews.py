@@ -1,7 +1,7 @@
 """Preview playlists: a couple of top songs from each album in a run, downloaded with yt-dlp.
 
-For each pick, the songs are chosen by ListenBrainz popularity (needs LISTENBRAINZ_TOKEN in the
-listenbrainz server's env in .mcp.json). When ListenBrainz knows too little about an album, the
+For each pick, the songs are chosen by ListenBrainz popularity (needs a ListenBrainz token on the
+settings page). When ListenBrainz knows too little about an album, the
 album's MusicBrainz tracklist is ranked by YouTube views instead.
 
 Audio goes to previews/<run>/ with a playlist.json, and never touches Navidrome.

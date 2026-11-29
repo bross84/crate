@@ -20,6 +20,7 @@
     --paper: #e4e3de; --ink: #141414; --muted: #5d5c57; --rule: #bfbdb5;
     --field: #efeeea; --accent: #8e1b1b; --accent-ink: #ffffff;
     --got: #2e7d32; --got-ink: #ffffff;
+    --want: #a15c00; --want-ink: #ffffff;
     --now: #2f7fd8;
   }
   @media (prefers-color-scheme: dark) {
@@ -28,6 +29,7 @@
       --paper: #1b1b19; --ink: #e8e6e0; --muted: #9b998f; --rule: #3b3a35;
       --field: #242421; --accent: #d2493a; --accent-ink: #140a08;
       --got: #5cb860; --got-ink: #0c1a0d;
+      --want: #e2a43c; --want-ink: #1f1405;
       --now: #5aa9f5;
     }
   }
@@ -46,6 +48,7 @@
     margin: 0; font-size: clamp(4.5rem, 15vw, 9.5rem); line-height: .78;
     font-weight: 900; font-stretch: 62%; letter-spacing: -.01em;
   }
+  h1 a { color: inherit; text-decoration: none; }
   header .tag { margin: .6rem 0 0; color: var(--muted); }
   .run { display: flex; flex-direction: column; align-items: flex-end; gap: .4rem; }
 
@@ -72,9 +75,19 @@
   .md table { border-collapse: collapse; width: 100%; font-size: .95rem; }
   .md th, .md td { text-align: left; vertical-align: top; padding: .6rem .7rem; border-bottom: 1px solid var(--rule); }
   .md th { border-bottom: 2px solid var(--ink); font-weight: 800; }
-  .md td:first-child:not(.mark), .md td.mark + td { font-weight: 700; }
+  .md td:first-child:not(.mark), .md td.art + td { font-weight: 700; }
+  /* Album covers, served by Crate (it downloads each one once). A grey square until they load. */
+  .md td.art { width: 1%; padding-right: 0; }
+  .md td.art img, .md td.art span {
+    display: block; width: 4rem; height: 4rem; object-fit: cover; border-radius: 2px; background: var(--rule);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent);
+  }
   .md a { color: var(--accent); }
   .md td.listen { white-space: nowrap; }
+  /* One link per line, with a thin rule between them */
+  .md td.listen > * { display: block; width: 100%; min-width: 6.5rem; text-align: left; padding: .3rem 0; }
+  .md td.listen > :first-child { padding-top: 0; }
+  .md td.listen > * + * { border-top: 1px solid var(--rule); }
   .md td.mark { width: 1%; white-space: nowrap; padding-top: .45rem; }
   .md td.mark button {
     background: none; color: var(--muted); border: 1px solid var(--rule); border-radius: 2px;
@@ -93,6 +106,9 @@
   .md td.mark button[data-mark="love"][aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .md tr.is-love td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .md tr.is-love td.mark { box-shadow: inset 4px 0 0 var(--accent); }
+  .md td.mark button[data-mark="want"][aria-pressed="true"] { background: var(--want); border-color: var(--want); color: var(--want-ink); }
+  .md tr.is-want td { background: color-mix(in srgb, var(--want) 14%, transparent); }
+  .md tr.is-want td.mark { box-shadow: inset 4px 0 0 var(--want); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .md p, .md li { max-width: 70ch; }
 
@@ -100,7 +116,7 @@
     background: none; border: 2px solid var(--ink); color: var(--ink);
     padding: .45rem .9rem; font-weight: 700; border-radius: 2px;
   }
-  #history button {
+  #history button, #wishlistBtn {
     width: 100%; text-align: left; background: none; border: 0; color: var(--ink);
     border-bottom: 1px solid var(--rule); padding: .55rem 0;
   }
@@ -115,6 +131,12 @@
   #search:focus { border-color: var(--ink); }
   .meta-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; margin: -.5rem 0 1rem; }
   .meta-row #picksMeta { margin: 0; }
+  /* Phones only: jump between lists without scrolling down to the sidebar. */
+  .run-pick { display: none; }
+  .run-pick select {
+    width: 100%; font: inherit; font-weight: 700; padding: .6rem .7rem; color: var(--ink);
+    background: var(--field); border: 1px solid var(--rule); border-left: 4px solid var(--ink); border-radius: 2px;
+  }
   .link {
     background: none; border: 0; padding: 0; color: var(--muted); font-size: .9rem;
     text-decoration: underline; text-underline-offset: .2em;
@@ -132,6 +154,7 @@
     border-bottom: 1px solid var(--rule); padding: .55rem 0;
   }
   #archived button[aria-current="true"] { font-weight: 800; color: var(--accent); }
+  #wishlistBtn[aria-current="true"] { font-weight: 800; color: var(--accent); }
 
   #nextRun { margin: 0; color: var(--muted); font-size: .9rem; text-align: right; }
   #nextRun a { color: var(--muted); }
@@ -139,7 +162,7 @@
   @media (max-width: 52rem) { #nextRun { text-align: left; } }
   /* Preview playlist: a bar above the list, Play links in rows, and a player pinned to the bottom. */
   .md td.listen .link { font-size: inherit; color: var(--accent); }
-  /* The album being previewed: light blue, over any Got/Pass/♥ tint, until the player moves on. */
+  /* The album being previewed: light blue, over any Got/Want/Pass/♥ tint, until the player moves on. */
   .md tr.is-playing td { background: color-mix(in srgb, var(--now) 20%, transparent); }
   .md tr.is-playing td.mark { box-shadow: inset 4px 0 0 var(--now); }
 
@@ -181,6 +204,7 @@
   }
   .album-head .tag[data-mark="got"] { background: var(--got); color: var(--got-ink); }
   .album-head .tag[data-mark="love"] { background: var(--accent); color: var(--accent-ink); }
+  .album-head .tag[data-mark="want"] { background: var(--want); color: var(--want-ink); }
   .tracks { list-style: none; margin: 0; padding: 0; }
   .tracks button {
     display: flex; align-items: center; gap: .55rem; width: 100%; text-align: left;
@@ -233,6 +257,7 @@
     /* One column: Playlist first, then the picks, then search and the lists of runs. */
     .grid { display: flex; flex-direction: column; gap: 1.75rem; }
     aside { display: contents; }
+    .run-pick { display: block; order: -2; }
     #playlistBox { order: -1; margin-bottom: 0; }
     main { order: 0; }
     .search { order: 1; margin-bottom: 0; }
@@ -258,20 +283,22 @@
     .md table { font-size: .95rem; }
     .md thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .md tr {
-      display: grid; grid-template-columns: 1fr auto; column-gap: .75rem;
+      display: grid; grid-template-columns: auto 1fr auto; column-gap: .75rem;
       padding: .85rem .9rem .9rem; margin-bottom: .75rem;
       background: var(--field); border: 1px solid var(--rule); border-left: 4px solid var(--rule); border-radius: 3px;
     }
     .md tr td { grid-column: 1 / -1; padding: 0; border: 0; background: none !important; box-shadow: none !important; }
-    .md td.col-album { grid-row: 1; grid-column: 1; font-weight: 800; font-size: 1.08rem; font-stretch: 90%; line-height: 1.25; }
-    .md td.col-year { grid-row: 1; grid-column: 2; color: var(--muted); font-size: .85rem; align-self: baseline; }
-    .md td.col-artist, .md td.mark + td.col-artist { grid-row: 2; font-weight: 600; margin-top: .1rem; }
+    .md td.art { grid-row: 1 / span 2; grid-column: 1; width: auto; align-self: start; }
+    .md td.art img, .md td.art span { width: 3.6rem; height: 3.6rem; }
+    .md td.col-album { grid-row: 1; grid-column: 2; font-weight: 800; font-size: 1.08rem; font-stretch: 90%; line-height: 1.25; }
+    .md td.col-year { grid-row: 1; grid-column: 3; color: var(--muted); font-size: .85rem; align-self: baseline; }
+    .md td.col-artist, .md td.art + td.col-artist { grid-row: 2; grid-column: 2 / -1; font-weight: 600; margin-top: .1rem; align-self: start; }
     .md td.col-why {
       grid-row: 3; margin-top: .5rem; color: var(--muted); font-size: .88rem; line-height: 1.45;
       display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; cursor: pointer;
     }
     .md td.col-why.open { -webkit-line-clamp: unset; display: block; }
-    .md td.listen { grid-row: 4; margin-top: .6rem; white-space: normal; font-size: .9rem; }
+    .md td.listen { grid-row: 4; margin-top: .6rem; white-space: normal; font-size: .9rem; width: 10rem; }
     .md td.mark { grid-row: 5; width: auto; display: flex; gap: .45rem; margin-top: .75rem; padding: 0; }
     .md td.mark button { flex: 1; height: 2.6rem; font-size: .95rem; }
     .md td.mark button + button { margin-left: 0; }
@@ -282,6 +309,7 @@
     .md tr.is-got { background: color-mix(in srgb, var(--got) 14%, var(--field)); border-color: color-mix(in srgb, var(--got) 45%, var(--rule)); border-left-color: var(--got); }
     .md tr.is-pass { background: color-mix(in srgb, var(--muted) 16%, var(--field)); border-left-color: var(--muted); }
     .md tr.is-love { background: color-mix(in srgb, var(--accent) 10%, var(--field)); border-left-color: var(--accent); }
+    .md tr.is-want { background: color-mix(in srgb, var(--want) 12%, var(--field)); border-left-color: var(--want); }
     .md tr.is-playing { background: color-mix(in srgb, var(--now) 18%, var(--field)); border-color: color-mix(in srgb, var(--now) 50%, var(--rule)); border-left-color: var(--now); }
 
     .meta-row { gap: .25rem .9rem; }
@@ -316,21 +344,23 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>Crate</h1>
+      <h1><a href="/" id="homeLink">Crate</a></h1>
       <p class="tag">Album picks from what you’ve been playing.</p>
     </div>
     <div class="run">
       <button id="runBtn">Dig up new picks</button>
       <div id="status" role="status"></div>
-      <p id="nextRun"><span id="nextRunText"></span> <a href="/settings">Settings</a></p>
+      <p id="nextRun"><span id="nextRunText"></span> <button class="link" id="wishlistLink" type="button">Wishlist</button> · <a href="/settings">Settings</a></p>
     </div>
   </header>
 
   <div class="grid">
+    <label class="run-pick"><span class="visually-hidden">Show list</span><select id="runSelect"></select></label>
     <main>
       <h2 id="picksTitle">Latest picks</h2>
       <div class="meta-row">
         <p id="picksMeta"></p>
+        <button class="link" id="backBtn" hidden>← Back to picks</button>
         <button class="link" id="archiveBtn" hidden>Archive this list</button>
         <button class="link" id="restoreBtn" hidden>Restore</button>
         <button class="link danger" id="deleteBtn" hidden>Delete permanently</button>
@@ -355,6 +385,10 @@
         <button id="playAllBtn" hidden>▶ Play all</button>
         <ol id="songs" aria-label="Songs in this playlist"></ol>
         <div class="pl-foot"><button class="link" id="makePlaylistBtn" hidden>Make playlist</button></div>
+      </section>
+      <section>
+        <h2>Wishlist</h2>
+        <button id="wishlistBtn" type="button">Albums you want (<span id="wishlistCount">0</span>)</button>
       </section>
       <section>
         <h2>Earlier picks</h2>
@@ -383,13 +417,17 @@
   let current = null;                        // the run shown when not searching
   let lists = { active: [], archived: [] };  // run names, newest first
   let searchIndex = null;                    // parsed rows of every run, loaded on first search
-  let searching = false;
+  let searching = false;                     // showing search results or the wishlist instead of a run
+  let wishlistOpen = false;
 
   async function api(path, opts = {}) {
     const r = await fetch(path, opts);
     if (!r.ok) {
       let msg = await r.text();
-      try { msg = JSON.parse(msg).detail || msg; } catch {}
+      try {
+        const d = JSON.parse(msg).detail;
+        msg = Array.isArray(d) ? d.map((x) => x.msg).join("; ") : d || msg;
+      } catch {}
       throw new Error(msg || r.statusText);
     }
     return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
@@ -439,7 +477,6 @@
         // Built here rather than trusting the model's link, so every row searches albums only.
         cell.replaceChildren(
           link("https://bandcamp.com/search?" + new URLSearchParams({ q, item_type: "a" }), "Bandcamp"),
-          " · ",
           link("https://www.youtube.com/results?" + new URLSearchParams({ search_query: q }), "YouTube"),
         );
       });
@@ -447,8 +484,8 @@
     });
   }
 
-  // "Got" / "Pass" toggles at the start of each row, saved on the server.
-  // Got strikes the row through; Pass fades it out. Pressing the active one clears it.
+  // Got / ♥ / Want / Pass toggles at the start of each row, saved on the server.
+  // Each tints the row; pressing the active one clears it. Want puts the album on the wishlist.
   let marks = {};
   const markKey = (artist, album) => `${artist}|${album}`.toLowerCase();
 
@@ -456,14 +493,24 @@
     tr.classList.toggle("is-got", mark === "got");
     tr.classList.toggle("is-pass", mark === "pass");
     tr.classList.toggle("is-love", mark === "love");
+    tr.classList.toggle("is-want", mark === "want");
     tr.querySelectorAll(".mark button").forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.mark === mark)));
+  }
+
+  // Covers come from Crate's /api/art. If it has none, try each fallback URL, then a grey square.
+  const artUrl = (artist, album) => "/api/art?" + new URLSearchParams({ artist, album });
+  function setArt(img, urls, onFail = () => img.removeAttribute("src")) {
+    const next = urls.filter(Boolean);
+    img.onerror = () => (next.length ? (img.src = next.shift()) : onFail());
+    img.src = next.shift();
   }
 
   function addMarkButtons(table, ai, bi) {
     const th = document.createElement("th");
     th.innerHTML = '<span class="visually-hidden">Mark</span>';
     table.querySelector("thead tr").prepend(th);
+    th.after(Object.assign(document.createElement("th"), { innerHTML: '<span class="visually-hidden">Cover</span>' }));
     table.querySelectorAll("tbody tr").forEach((tr) => {
       const artist = tr.children[ai]?.textContent.trim() || "";
       const album = tr.children[bi]?.textContent.trim() || "";
@@ -471,7 +518,7 @@
       Object.assign(tr.dataset, { key, artist, album });
       const td = document.createElement("td");
       td.className = "mark";
-      for (const [mark, label, title] of [["got", "Got", "I got this"], ["love", "♥", "Loved it"], ["pass", "Pass", "Not interested"]]) {
+      for (const [mark, label, title] of [["got", "Got", "I got this"], ["love", "♥", "Loved it"], ["want", "Want", "Add to my wishlist"], ["pass", "Pass", "Not interested"]]) {
         const b = document.createElement("button");
         b.type = "button";
         b.dataset.mark = mark;
@@ -489,6 +536,7 @@
               body: JSON.stringify({ key, mark: next }),
             });
             if (next) marks[key] = next; else delete marks[key];
+            updateWishlistCount();
             if (playlist) markSongs();
           } catch (e) {
             showMark(tr, before);
@@ -498,6 +546,12 @@
         td.append(b);
       }
       tr.prepend(td);
+      const art = document.createElement("td");
+      art.className = "art";
+      const img = Object.assign(document.createElement("img"), { alt: "", loading: "lazy", decoding: "async" });
+      setArt(img, [artUrl(artist, album)], () => img.replaceWith(document.createElement("span")));
+      art.append(img);
+      td.after(art);
       showMark(tr, marks[key] || null);
     });
   }
@@ -512,15 +566,18 @@
   // Title, "Run on …" line, Archive/Restore/Delete buttons and the sidebar highlight.
   function updateView() {
     const archived = lists.archived.includes(current);
-    $("#picksTitle").textContent = searching ? "Search results"
+    $("#picksTitle").textContent = wishlistOpen ? "Wishlist" : searching ? "Search results"
       : archived ? "Archived picks"
       : current && current !== lists.active[0] ? "Earlier picks" : "Latest picks";
     if (!searching) $("#picksMeta").textContent = current ? `Run on ${niceName(current)}` : "";
     $("#archiveBtn").hidden = searching || !current || archived;
+    $("#backBtn").hidden = !searching;
     if (searching || !current) $("#playlistBox").hidden = true;
     $("#restoreBtn").hidden = $("#deleteBtn").hidden = searching || !archived;
     document.querySelectorAll("#history button, #archived button").forEach((b) =>
       b.setAttribute("aria-current", String(!searching && b.dataset.name === current)));
+    $("#wishlistBtn").setAttribute("aria-current", String(wishlistOpen));
+    $("#runSelect").value = wishlistOpen ? "wishlist" : searching || !current ? "" : current;
   }
 
   async function showPick(name) {
@@ -558,6 +615,7 @@
     fillList($("#history"), lists.active);
     if (!lists.active.length) $("#history").innerHTML = '<li class="empty">Nothing yet.</li>';
     fillList($("#archived"), lists.archived);
+    fillRunSelect();
     $("#archivedCount").textContent = lists.archived.length;
     $("#archivedBox").hidden = !lists.archived.length;
     const exists = (n) => n && (lists.active.includes(n) || lists.archived.includes(n));
@@ -565,7 +623,8 @@
       : !showNewest && next === undefined && exists(current) ? current
       : lists.active[0];
     await showPick(target);
-    if (searching) await runSearch();
+    if (wishlistOpen) await showWishlist();
+    else if (searching) await runSearch();
   }
 
   // Archive hides a list from "Earlier picks" (it still counts as suggested, so nothing repeats).
@@ -588,7 +647,7 @@
   $("#restoreBtn").onclick = () =>
     act(`/api/picks/${encodeURIComponent(current)}/restore`, "POST", current);
   $("#deleteBtn").onclick = () => {
-    if (!confirm(`Permanently delete the list from ${niceName(current)}? This can’t be undone. Your Got, ♥ and Pass marks are kept.`)) return;
+    if (!confirm(`Permanently delete the list from ${niceName(current)}? This can’t be undone. Your Got, ♥, Want and Pass marks are kept.`)) return;
     act(`/api/picks/${encodeURIComponent(current)}`, "DELETE", neighbour(lists.archived, current) ?? lists.active[0] ?? null);
   };
 
@@ -617,6 +676,7 @@
     if (!q) { clearSearch(); return; }
     const token = ++searchToken;
     searching = true;
+    wishlistOpen = false;
     let index;
     try { index = await getSearchIndex(); }
     catch (e) { setStatus(`Search failed: ${e.message}`, true); return; }
@@ -629,7 +689,11 @@
     updateView();
     if (!hits.length) { $("#picks").innerHTML = '<p class="empty">No picks match.</p>'; return; }
 
-    // One table: the columns of every matching list (by name), plus where each row came from.
+    renderRows(hits);
+  }
+
+  // One table: the columns of every row's list (by name), plus where each row came from.
+  function renderRows(hits) {
     const cols = [];
     hits.forEach((r) => r.heads.forEach((h) => { if (!cols.some((c) => c.toLowerCase() === h.toLowerCase())) cols.push(h); }));
     const table = document.createElement("table");
@@ -646,18 +710,85 @@
       const from = tr.insertCell();
       from.className = "from";
       const b = Object.assign(document.createElement("button"), {
-        className: "link", textContent: niceName(r.name) + (r.archived ? " (archived)" : ""),
+        className: "link", textContent: r.name ? niceName(r.name) + (r.archived ? " (archived)" : "") : "",
       });
       b.onclick = () => { clearSearch(false); showPick(r.name); };
-      from.append(b);
+      from.append(r.name ? b : "Deleted list");
     }
     renderPicks(table);
   }
 
+  // Every album marked Want, newest list first, shown like search results. Albums whose list
+  // was deleted still show, from the (lowercased) names saved with the mark.
+  const wishlistKeys = () => Object.keys(marks).filter((k) => marks[k] === "want");
+  function updateWishlistCount() {
+    const n = wishlistKeys().length;
+    $("#wishlistCount").textContent = n;
+    const o = $("#runSelect option[value=wishlist]");
+    if (o) o.text = `Wishlist (${n})`;
+  }
+
+  async function showWishlist() {
+    const token = ++searchToken;
+    searching = wishlistOpen = true;
+    $("#search").value = "";
+    let index;
+    try { index = await getSearchIndex(); }
+    catch (e) { setStatus(`Couldn’t load the wishlist: ${e.message}`, true); return; }
+    if (token !== searchToken || !wishlistOpen) return;
+
+    const want = new Set(wishlistKeys()), seen = new Set(), hits = [];
+    for (const r of index) {
+      const ai = r.heads.findIndex((h) => h.toLowerCase() === "artist");
+      const bi = r.heads.findIndex((h) => h.toLowerCase() === "album");
+      if (ai < 0 || bi < 0) continue;
+      const key = markKey(r.cells[ai]?.textContent.trim() || "", r.cells[bi]?.textContent.trim() || "");
+      if (want.has(key) && !seen.has(key)) { seen.add(key); hits.push(r); }
+    }
+    for (const key of want) if (!seen.has(key)) {
+      const [artist, album = ""] = key.split("|");
+      const cell = (t) => Object.assign(document.createElement("td"), { textContent: t });
+      hits.push({ name: null, heads: ["Artist", "Album"], cells: [cell(artist), cell(album)] });
+    }
+    $("#picksMeta").textContent = `${hits.length} ${hits.length === 1 ? "album" : "albums"} you want`;
+    updateView();
+    if (!hits.length) {
+      $("#picks").innerHTML = '<p class="empty">Nothing on your wishlist yet. Press Want on a pick to add it here.</p>';
+      return;
+    }
+    renderRows(hits);
+  }
+  $("#wishlistBtn").onclick = $("#wishlistLink").onclick = () => showWishlist();
+  $("#backBtn").onclick = () => clearSearch();
+
+  // The phone list picker: the same lists as the sidebar, plus the wishlist.
+  function fillRunSelect() {
+    const opt = (value, text) => Object.assign(document.createElement("option"), { value, text });
+    const group = (label, names) => {
+      const g = Object.assign(document.createElement("optgroup"), { label });
+      g.append(...names.map((n, i) => opt(n, niceName(n) + (label === "Picks" && i === 0 ? " (latest)" : ""))));
+      return g;
+    };
+    const blank = opt("", "Search results");
+    blank.hidden = blank.disabled = true;
+    const items = [blank];
+    if (lists.active.length) items.push(group("Picks", lists.active));
+    items.push(opt("wishlist", `Wishlist (${wishlistKeys().length})`));
+    if (lists.archived.length) items.push(group("Archived", lists.archived));
+    $("#runSelect").replaceChildren(...items);
+  }
+  $("#runSelect").onchange = (e) => {
+    const v = e.target.value;
+    if (v === "wishlist") showWishlist();
+    else if (v) { clearSearch(false); showPick(v); }
+    window.scrollTo({ top: $(".run-pick").offsetTop - 8, behavior: "smooth" });
+  };
+  $("#homeLink").onclick = (e) => { e.preventDefault(); clearSearch(false); loadHistory(true); };
+
   function clearSearch(showCurrent = true) {
     if (!searching && !$("#search").value) return;
     searchToken++;
-    searching = false;
+    searching = wishlistOpen = false;
     $("#search").value = "";
     if (showCurrent) showPick(current);
   }
@@ -704,7 +835,7 @@
 
   // The playlist's songs grouped by album, each playable on its own.
   // Marked albums get a tag (and Got/Pass ones are dimmed); the playing song shows moving bars.
-  const MARK_LABEL = { got: "Got", love: "♥", pass: "Pass" };
+  const MARK_LABEL = { got: "Got", love: "♥", want: "Want", pass: "Pass" };
 
   function renderSongs() {
     const pl = playlist, groups = [];
@@ -719,8 +850,7 @@
       li.dataset.key = g.key;
       li.innerHTML = `<img class="cover" alt="" loading="lazy" decoding="async"><div class="album-body"><div class="album-head"><span class="names"><span class="al"></span><span class="ar"></span></span><span class="tag" hidden></span></div><ol class="tracks"></ol></div>`;
       const first = g.items[0][0], cover = li.querySelector(".cover");
-      cover.onerror = () => cover.removeAttribute("src");  // leaves the grey placeholder square
-      cover.src = first.art || `https://i.ytimg.com/vi/${first.video_id}/hqdefault.jpg`;
+      setArt(cover, [artUrl(first.artist, first.album), first.art, `https://i.ytimg.com/vi/${first.video_id}/hqdefault.jpg`]);
       li.querySelector(".al").textContent = g.album;
       li.querySelector(".ar").textContent = g.artist;
       li.querySelector(".tracks").append(...g.items.map(([t, i]) => {
@@ -775,7 +905,7 @@
       const b = Object.assign(document.createElement("button"), { className: "link play", textContent: "▶ Play" });
       b.setAttribute("aria-label", `Play previews from ${tr.dataset.album} by ${tr.dataset.artist}`);
       b.onclick = () => startQueue(playlist.name, playlist.tracks, i, key);
-      cell.append(" · ", b);
+      cell.append(b);
     });
   }
 
@@ -805,10 +935,9 @@
     document.body.classList.add("has-player");
     highlightPlaying();
     // Older playlists have no art saved; the YouTube thumbnail stands in.
-    const art = t.art || `https://i.ytimg.com/vi/${t.video_id}/hqdefault.jpg`;
-    $("#npArt").src = art;
+    const art = new URL(artUrl(t.artist, t.album), location.href).href;
     $("#npArt").hidden = false;
-    $("#npArt").onerror = () => { $("#npArt").hidden = true; };
+    setArt($("#npArt"), [art, t.art, `https://i.ytimg.com/vi/${t.video_id}/hqdefault.jpg`], () => { $("#npArt").hidden = true; });
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title, artist: t.artist, album: t.album, artwork: [{ src: art, sizes: "250x250" }],
@@ -976,6 +1105,7 @@
     try {
       loadNextRun().catch(() => {});
       marks = await api("/api/marks");
+      updateWishlistCount();
       await loadHistory(false);
       await checkState();
     } catch (e) { setStatus(`Couldn’t reach the server: ${e.message}`, true); }

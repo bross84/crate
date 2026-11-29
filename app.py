@@ -1,20 +1,21 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["fastapi", "uvicorn", "mcp>=2.3,<3", "openai>=3,<4", "httpx", "yt-dlp[default]"]
+# dependencies = ["fastapi", "uvicorn", "httpx", "yt-dlp[default]"]
 # ///
-"""Crate: a small web front end for the music-discovery prompt.
+"""Crate: album picks from your ListenBrainz listening, on a small self-hosted page.
 
-Serves index.html, lets you edit prompt.md, and runs the prompt on demand
-with only the MCP servers from .mcp.json (or .mcp.example.json), filled in
-with the accounts saved on the settings page. Each run is saved to
-picks/YYYY-MM-DD_HHMM.md.
+On each run, discover.py builds a shortlist of real albums you don't own and haven't been
+suggested (close matches, deep cuts and wildcards), a model chooses ten and says why each one
+fits, and the run is saved to picks/YYYY-MM-DD_HHMM.md with a .json sidecar next to it.
 
-Two backends, picked with CRATE_BACKEND (environment or .env file):
-  claude (default)  runs Claude Code: `claude -p`
-  openai            any OpenAI-compatible model (OpenRouter, OpenAI, Ollama, ...),
-                    with Crate itself running the MCP servers (see agent.py)
+The model is picked with CRATE_BACKEND (environment or .env file):
+  claude (default)  Claude Code: `claude -p`, with no tools
+  openai            any OpenAI-compatible model (OpenRouter, OpenAI, Ollama, LM Studio, ...)
+  none              no model: Crate chooses from the shortlist on its own
+
+Personal files (picks, marks, settings, previews, covers) live in CRATE_DATA, which defaults
+to this folder.
 """
-import asyncio
 import contextlib
 import hashlib
 import json
@@ -24,30 +25,33 @@ import re
 import shutil
 import secrets
 import subprocess
-import tempfile
 import threading
 import time
-import urllib.parse
 from datetime import datetime, timedelta
 from typing import Literal
 
 import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
+import discover
+
 BASE = pathlib.Path(__file__).resolve().parent
-PICKS = BASE / "picks"
+DATA = pathlib.Path(os.environ.get("CRATE_DATA") or BASE).resolve()
+PICKS = DATA / "picks"
 ARCHIVE = PICKS / "archive"  # archived runs: hidden from the list, still searchable and still count as suggested
-PROMPT = BASE / "prompt.md"  # your own prompt (git-ignored); starts from prompt.example.md
+PROMPT = DATA / "prompt.md"  # your own prompt (git-ignored); starts from prompt.example.md
 PROMPT_EXAMPLE = BASE / "prompt.example.md"
-MARKS = BASE / "marks.json"  # {"artist|album" (lowercased): "got" | "love" | "pass"}
-SCHEDULE = BASE / "schedule.json"  # {"enabled": bool, "days": [0-6, Monday = 0], "time": "HH:MM"}
-OLD_GOT = BASE / "got.json"  # earlier format: a list of keys marked as got
-PREVIEWS = BASE / "previews"  # previews/<run>/: downloaded preview songs and playlist.json
-SETTINGS = BASE / "settings.json"  # accounts and scrobbling, from the settings page (holds tokens and passwords)
-PENDING_LISTENS = BASE / "listens.pending.json"  # {service: [listens it didn't take yet]}; retried every 10 minutes
+MARKS = DATA / "marks.json"  # {"artist|album" (lowercased): "got" | "love" | "want" | "pass"}
+SCHEDULE = DATA / "schedule.json"  # {"enabled": bool, "days": [0-6, Monday = 0], "time": "HH:MM"}
+OLD_GOT = DATA / "got.json"  # earlier format: a list of keys marked as got
+PREVIEWS = DATA / "previews"  # previews/<run>/: downloaded preview songs and playlist.json
+ART = DATA / "art"  # album covers, downloaded once and served from here: <hash>.jpg, or <hash>.none when there's none
+SETTINGS = DATA / "settings.json"  # accounts and scrobbling, from the settings page (holds tokens and passwords)
+PENDING_LISTENS = DATA / "listens.pending.json"  # {service: [listens it didn't take yet]}; retried every 10 minutes
+CACHE = DATA / "cache.json"  # remembered MusicBrainz IDs for artists you marked
 ARCHIVE.mkdir(parents=True, exist_ok=True)
 
 
@@ -73,13 +77,12 @@ CLAUDE_MODEL = os.environ.get("CRATE_CLAUDE_MODEL", "")  # optional, e.g. claude
 BASE_URL = os.environ.get("CRATE_BASE_URL", "")          # e.g. https://openrouter.ai/api/v1
 API_KEY = os.environ.get("CRATE_API_KEY", "")
 MODEL = os.environ.get("CRATE_MODEL", "")
-if BACKEND not in ("claude", "openai"):
-    raise SystemExit(f"CRATE_BACKEND must be 'claude' or 'openai', not {BACKEND!r}.")
+if BACKEND not in ("claude", "openai", "none"):
+    raise SystemExit(f"CRATE_BACKEND must be 'claude', 'openai' or 'none', not {BACKEND!r}.")
 if BACKEND == "openai" and not MODEL:
     raise SystemExit("CRATE_BACKEND=openai needs CRATE_MODEL (and usually CRATE_BASE_URL and CRATE_API_KEY).")
 
-ALLOWED_TOOLS = ["mcp__navidrome", "mcp__listenbrainz", "mcp__lastfm"]  # claude backend: nothing else, no shell, file edits or web
-HISTORY_RUNS = 12             # how many past runs to show the model so it doesn't repeat itself
+HISTORY_RUNS = 12             # artists from this many recent runs aren't suggested again (albums never are)
 TIMEOUT_SECONDS = 15 * 60
 PORT = 8095
 
@@ -87,6 +90,7 @@ app = FastAPI()
 state = {"running": False, "started": None, "error": None, "playlist": None}
 lock = threading.Lock()
 playlist_lock = threading.Lock()  # one playlist build at a time
+art_lock = threading.Lock()  # one cover lookup at a time, keeping to MusicBrainz's rate limit
 
 
 def read_prompt():
@@ -117,51 +121,29 @@ def find_pick(name):
     raise HTTPException(404, "No such picks file.")
 
 
-def build_prompt():
-    prompt = read_prompt()
-    past = "\n\n".join(p.read_text() for p in all_pick_files()[:HISTORY_RUNS])
-    marks = read_marks()
+def run_history():
+    """What earlier runs tell this one: every (artist, album) suggested, artists from the last
+    HISTORY_RUNS runs, and the seeds of the last few runs (from each run's .json sidecar)."""
+    import previews
 
-    def listed(kind):
-        rows = [" – ".join(key.split("|", 1)) for key, mark in sorted(marks.items()) if mark == kind]
-        return "\n".join(f"- {r}" for r in rows) or "(none yet)"
-
-    accounts = read_settings()
-    who = []
-    if accounts["listenbrainz"]["username"]:
-        who.append(f"The ListenBrainz tools use my account ({accounts['listenbrainz']['username']}) by default.")
-    if accounts["lastfm"]["username"] and accounts["lastfm"]["api_key"]:
-        who.append(f"My Last.fm username is {accounts['lastfm']['username']}.")
-    who = f"## My accounts\n{' '.join(who)}\n\n" if who else ""
-
-    return (
-        f"Today is {datetime.now():%Y-%m-%d}.\n\n"
-        f"{prompt}\n\n"
-        f"{who}"
-        "## Checking my Navidrome library\n"
-        "Use Navidrome's search_all to check whether I own an artist or album: one call returns "
-        "matching artists and albums. Don't use search_artists. It rejects every call in "
-        "navidrome-mcp 3.0.0, so there's no need to mention it.\n\n"
-        "## Previously suggested (do not repeat any of these albums)\n"
-        f"{past or '(none yet)'}\n\n"
-        "## Earlier picks I loved (artist – album)\n"
-        "These really stood out. They're my strongest taste signal: weight them above everything "
-        "else when choosing what to suggest. Don't suggest them again.\n"
-        f"{listed('love')}\n\n"
-        "## Earlier picks I got (artist – album)\n"
-        "I liked these enough to pick them up. Treat them as strong signals of my taste "
-        "and lean toward artists and sounds like them. Don't suggest them again.\n"
-        f"{listed('got')}\n\n"
-        "## Earlier picks I passed on after previewing (artist – album)\n"
-        "These particular albums weren't for me, so don't suggest them again and treat them "
-        "as a mild signal about sounds I'm less into. Other albums by these artists are still fine.\n"
-        f"{listed('pass')}"
-    )
+    files = all_pick_files()
+    suggested, recent_artists, recent_seeds = [], set(), set()
+    for i, path in enumerate(files):
+        rows = previews.parse_picks(path.read_text())
+        suggested += rows
+        if i < HISTORY_RUNS:
+            recent_artists |= {artist for artist, _ in rows}
+        if i < discover.SEED_REST_RUNS:
+            try:
+                recent_seeds |= {s["mbid"] for s in json.loads(path.with_suffix(".json").read_text())["seeds"]}
+            except (FileNotFoundError, ValueError, KeyError, TypeError):
+                pass
+    return suggested, recent_artists, recent_seeds
 
 
-def run_claude(prompt, mcp_config):
-    cmd = ["claude", "-p", prompt, "--mcp-config", str(mcp_config), "--strict-mcp-config",
-           "--allowedTools", *ALLOWED_TOOLS]
+def run_claude(prompt):
+    # No tools and no MCP servers: everything the model needs is in the prompt.
+    cmd = ["claude", "-p", prompt, "--tools", "", "--strict-mcp-config"]
     if CLAUDE_MODEL:
         cmd += ["--model", CLAUDE_MODEL]
     try:
@@ -170,20 +152,20 @@ def run_claude(prompt, mcp_config):
         raise TimeoutError
     output = result.stdout.strip()
     if result.returncode != 0 or not output:
-        raise RuntimeError((result.stderr or output or "Claude returned no output.").strip()[-1500:])
+        raise RuntimeError((result.stderr or output or "Claude returned no output.").strip()[-500:])
     return output
 
 
-def run_openai(prompt, mcp_config):
-    import agent
-
-    try:
-        output = agent.run_sync(
-            prompt, base_url=BASE_URL, api_key=API_KEY, model=MODEL,
-            mcp_json=mcp_config, timeout=TIMEOUT_SECONDS,
-        )
-    except asyncio.TimeoutError:
-        raise TimeoutError
+def run_openai(prompt):
+    url = (BASE_URL or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
+    r = httpx.post(url, timeout=TIMEOUT_SECONDS,
+                   # X-Title names the app on OpenRouter's activity page; other providers ignore it
+                   headers={"Authorization": f"Bearer {API_KEY or 'none'}", "X-Title": "Crate"},
+                   json={"model": MODEL, "messages": [{"role": "user", "content": prompt}]})
+    if r.status_code >= 400:
+        raise RuntimeError(f"{r.status_code} from {url}: {r.text[:300]}")
+    choices = r.json().get("choices") or []
+    output = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
     if not output:
         raise RuntimeError("The model returned no output.")
     return output
@@ -192,10 +174,34 @@ def run_openai(prompt, mcp_config):
 def run_picks():
     name = None
     try:
-        with mcp_config() as config:
-            output = (run_openai if BACKEND == "openai" else run_claude)(build_prompt(), config)
+        accounts = read_settings()
+        marks = read_marks()
+        suggested, recent_artists, recent_seeds = run_history()
+        history = ({"source": "koito", **accounts["koito"]} if accounts["history"] == "koito"
+                   else {"source": "listenbrainz", "user": accounts["listenbrainz"]["username"]})
+        engine = discover.Engine(
+            history, accounts["listenbrainz"]["token"], accounts["navidrome"],
+            cache_path=CACHE, log=lambda m: print(f"[run] {m}", flush=True))
+        shortlist = engine.build_shortlist(marks, suggested, recent_artists, recent_seeds)
+        notes = shortlist.notes
+        choices = None
+        if BACKEND != "none":
+            try:
+                prompt = discover.model_prompt(shortlist.picks, read_prompt(), marks)
+                choices = discover.parse_choices((run_openai if BACKEND == "openai" else run_claude)(prompt))
+            except Exception as exc:
+                notes = notes + [f"The model step failed ({str(exc)[:200]}), so Crate chose these on its own."]
+        final = discover.choose(shortlist.picks, choices)
+        if not final:
+            raise RuntimeError("No candidates were left after filtering. Try again later.")
         name = datetime.now().strftime("%Y-%m-%d_%H%M") + ".md"
-        (PICKS / name).write_text(output + "\n")
+        (PICKS / name).write_text(discover.render(final, shortlist.seeds, notes))
+        (PICKS / name).with_suffix(".json").write_text(json.dumps({
+            "backend": BACKEND if choices else "none",
+            "seeds": [vars(s) for s in shortlist.seeds],
+            "picks": final,
+            "shortlist": shortlist.picks,
+        }, indent=1))
     except TimeoutError:
         state["error"] = f"Stopped after {TIMEOUT_SECONDS // 60} minutes without finishing."
     except Exception as exc:
@@ -208,18 +214,17 @@ def run_picks():
         build_playlist(name)  # the picks show right away; the playlist fills in behind them
 
 
-# --- Accounts: saved from the settings page, handed to the MCP servers on each run ---
+# --- Accounts: saved from the settings page ---
 
-# service -> field -> the environment variable its MCP server reads (None: only Crate uses it)
+# service -> field -> the environment variable it had in an older .mcp.json (copied over on first start)
 ACCOUNT_FIELDS = {
     "listenbrainz": {"username": "LISTENBRAINZ_USERNAME", "token": "LISTENBRAINZ_TOKEN"},
-    # shared_secret and the session (from Connect Last.fm) are only for scrobbling
-    "lastfm": {"username": None, "api_key": "LASTFM_API_KEY", "shared_secret": None,
-               "session_key": None, "session_user": None},
+    "koito": {"url": None, "token": None},  # a self-hosted scrobbler with a ListenBrainz-compatible API
     "navidrome": {"url": "NAVIDROME_URL", "username": "NAVIDROME_USERNAME", "password": "NAVIDROME_PASSWORD"},
+    "discogs": {"token": None},  # album covers when Cover Art Archive has none
 }
-SECRET_FIELDS = {"token", "api_key", "password", "shared_secret", "session_key"}  # never sent back to the page
-SESSION_FIELDS = {"session_key", "session_user"}  # set only by Connect Last.fm, not by saving the form
+SECRET_FIELDS = {"token", "password"}  # never sent back to the page
+HISTORY_SOURCES = ("listenbrainz", "koito")
 settings_lock = threading.Lock()
 
 
@@ -250,7 +255,12 @@ def read_settings():
     settings = {service: {field: str((saved.get(service) or {}).get(field) or "") for field in fields}
                 for service, fields in ACCOUNT_FIELDS.items()}
     settings["scrobble"] = saved.get("scrobble", True) is not False  # to ListenBrainz
-    settings["scrobble_lastfm"] = saved.get("scrobble_lastfm", True) is not False
+    settings["scrobble_koito"] = saved.get("scrobble_koito", True) is not False
+    # Where picks start from: "listenbrainz", or "koito". Koito when it's the only one set up.
+    history = saved.get("history")
+    if history not in HISTORY_SOURCES:
+        history = "koito" if settings["koito"]["url"] and not settings["listenbrainz"]["username"] else "listenbrainz"
+    settings["history"] = history
     return settings
 
 
@@ -261,39 +271,10 @@ def write_settings(settings):
     tmp.replace(SETTINGS)
 
 
-@contextlib.contextmanager
-def mcp_config():
-    """A private, temporary MCP config for one run: the servers with your saved accounts filled in.
-    Last.fm and Navidrome are left out when they aren't set up."""
-    accounts = read_settings()
-    servers = {}
-    for name, server in mcp_servers().items():
-        server = json.loads(json.dumps(server))
-        env = server.setdefault("env", {})
-        if name in ACCOUNT_FIELDS:
-            for field, var in ACCOUNT_FIELDS[name].items():
-                if var:
-                    env[var] = accounts[name][field]
-        if "LASTFM_API_KEY" in env:  # navidrome-mcp also uses the Last.fm key, when there is one
-            env["LASTFM_API_KEY"] = accounts["lastfm"]["api_key"]
-        if name == "lastfm" and not accounts["lastfm"]["api_key"]:
-            continue
-        if name == "navidrome" and not accounts["navidrome"]["url"]:
-            continue
-        servers[name] = server
-    fd, path = tempfile.mkstemp(prefix="crate-mcp-", suffix=".json")  # mkstemp files are owner-only
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump({"mcpServers": servers}, f)
-        yield pathlib.Path(path)
-    finally:
-        os.unlink(path)
-
-
 def public_settings():
     """Settings for the page: secrets only say whether they're set, plus their last 4 characters."""
     settings = read_settings()
-    out = {"scrobble": settings["scrobble"], "scrobble_lastfm": settings["scrobble_lastfm"]}
+    out = {key: settings[key] for key in ("scrobble", "scrobble_koito", "history")}
     for service, fields in ACCOUNT_FIELDS.items():
         out[service] = {}
         for field in fields:
@@ -308,29 +289,33 @@ def public_settings():
 class SettingsIn(BaseModel):
     # {service: {field: value}}. A secret left out or null keeps the saved one; "" removes it.
     listenbrainz: dict[str, str | None] = {}
-    lastfm: dict[str, str | None] = {}
     navidrome: dict[str, str | None] = {}
+    discogs: dict[str, str | None] = {}
+    koito: dict[str, str | None] = {}
     scrobble: bool | None = None
-    scrobble_lastfm: bool | None = None
+    scrobble_koito: bool | None = None
+    history: Literal["listenbrainz", "koito"] | None = None
 
 
 def merged_settings(body: SettingsIn):
     settings = read_settings()
-    lastfm_app = (settings["lastfm"]["api_key"], settings["lastfm"]["shared_secret"])
     for service, fields in ACCOUNT_FIELDS.items():
         for field, value in (getattr(body, service) or {}).items():
-            if field in fields and field not in SESSION_FIELDS and value is not None:
+            if field in fields and value is not None:
                 settings[service][field] = value.strip()
-    if (settings["lastfm"]["api_key"], settings["lastfm"]["shared_secret"]) != lastfm_app:
-        settings["lastfm"]["session_key"] = settings["lastfm"]["session_user"] = ""  # belongs to the old key
     if settings["navidrome"]["url"]:
         settings["navidrome"]["url"] = settings["navidrome"]["url"].rstrip("/")
         if not re.match(r"https?://", settings["navidrome"]["url"]):
             raise HTTPException(400, "The Navidrome address needs to start with http:// or https://.")
     if body.scrobble is not None:
         settings["scrobble"] = body.scrobble
-    if body.scrobble_lastfm is not None:
-        settings["scrobble_lastfm"] = body.scrobble_lastfm
+    for key in ("scrobble_koito", "history"):
+        if getattr(body, key) is not None:
+            settings[key] = getattr(body, key)
+    if settings["koito"]["url"]:
+        settings["koito"]["url"] = koito_base(settings["koito"]["url"])
+        if not re.match(r"https?://", settings["koito"]["url"]):
+            raise HTTPException(400, "The Koito address needs to start with http:// or https://.")
     return settings
 
 
@@ -342,88 +327,17 @@ def get_settings():
 @app.put("/api/settings")
 def put_settings(body: SettingsIn):
     with settings_lock:
-        write_settings(merged_settings(body))
+        before = read_settings()["discogs"]["token"]
+        settings = merged_settings(body)
+        write_settings(settings)
+    if settings["discogs"]["token"] != before:  # covers not found before may be on Discogs: look again
+        for marker in ART.glob("*.none"):
+            marker.unlink(missing_ok=True)
     return public_settings()
 
 
 LB_API = "https://api.listenbrainz.org/1"
-LASTFM_API = "https://ws.audioscrobbler.com/2.0/"
-LASTFM_RETRY = {11, 16, 29}  # Last.fm errors worth trying again later: offline, temporarily down, rate limited
-
-
-class LastfmError(Exception):
-    def __init__(self, code, message):
-        super().__init__(f"Last.fm says: {message}")
-        self.code = code
-
-
-def lastfm_call(a, method, params, sign=False, post=False):
-    """Call the Last.fm API. Signed calls (sessions, scrobbles) need the shared secret."""
-    params = {**params, "method": method, "api_key": a["api_key"]}
-    if sign:
-        raw = "".join(f"{k}{params[k]}" for k in sorted(params)) + a["shared_secret"]
-        params["api_sig"] = hashlib.md5(raw.encode()).hexdigest()
-    params["format"] = "json"
-    r = (httpx.post(LASTFM_API, data=params, timeout=20) if post
-         else httpx.get(LASTFM_API, params=params, timeout=20))
-    try:
-        info = r.json()
-    except ValueError:
-        r.raise_for_status()
-        raise
-    if "error" in info:
-        raise LastfmError(info["error"], info.get("message", "error"))
-    r.raise_for_status()
-    return info
-
-
-ORIGIN = re.compile(r"https?://[A-Za-z0-9.\-]+(:\d+)?")
-
-
-@app.get("/lastfm/connect")
-def lastfm_connect(origin: str):
-    """Send you to Last.fm to let Crate scrobble; Last.fm sends you back to /lastfm/callback.
-    `origin` is the address you opened Crate at, so this works over a LAN address or Tailscale."""
-    a = read_settings()["lastfm"]
-    if not (a["api_key"] and a["shared_secret"]):
-        raise HTTPException(400, "Save a Last.fm API key and shared secret first.")
-    if not ORIGIN.fullmatch(origin):
-        raise HTTPException(400, "Bad origin.")
-    query = urllib.parse.urlencode({"api_key": a["api_key"], "cb": f"{origin}/lastfm/callback"})
-    return RedirectResponse(f"https://www.last.fm/api/auth/?{query}")
-
-
-@app.get("/lastfm/callback")
-def lastfm_callback(token: str = ""):
-    def back(**query):
-        return RedirectResponse(f"/settings?{urllib.parse.urlencode(query)}#acctHead")
-
-    if not token:
-        return back(lastfm_error="Last.fm didn't send a login token back. Try Connect Last.fm again.")
-    if not read_settings()["lastfm"]["shared_secret"]:
-        return back(lastfm_error="Save the Last.fm shared secret first, then press Connect Last.fm.")
-    with settings_lock:
-        settings = read_settings()
-        try:
-            session = lastfm_call(settings["lastfm"], "auth.getSession", {"token": token}, sign=True)["session"]
-        except LastfmError as exc:
-            return back(lastfm_error=str(exc))
-        except (httpx.HTTPError, ValueError, KeyError):
-            return back(lastfm_error="Couldn't reach Last.fm. Try again in a bit.")
-        settings["lastfm"].update(session_key=session["key"], session_user=session["name"])
-        if not settings["lastfm"]["username"]:
-            settings["lastfm"]["username"] = session["name"]
-        write_settings(settings)
-    return back(lastfm="connected")
-
-
-@app.post("/api/lastfm/disconnect")
-def lastfm_disconnect():
-    with settings_lock:
-        settings = read_settings()
-        settings["lastfm"]["session_key"] = settings["lastfm"]["session_user"] = ""
-        write_settings(settings)
-    return public_settings()
+DISCOGS_API = "https://api.discogs.com"
 
 
 def check_account(service, a):
@@ -447,24 +361,18 @@ def check_account(service, a):
             r.raise_for_status()
             return (f"Found {a['username']}. Without a token, Crate can't scrobble "
                     "and picks preview songs less well.")
-        if service == "lastfm":
-            if not a["api_key"]:
-                raise ValueError("Enter a Last.fm API key.")
-            try:
-                if a["username"]:
-                    lastfm_call(a, "user.getInfo", {"user": a["username"]})
-                else:
-                    lastfm_call(a, "artist.getInfo", {"artist": "Cher"})
-                said = f"Found {a['username']}." if a["username"] else "The API key works."
-                if a["session_key"]:
-                    if not a["shared_secret"]:
-                        return said + " Add the shared secret to scrobble."
-                    user = lastfm_call(a, "user.getInfo", {"sk": a["session_key"]}, sign=True)["user"]["name"]
-                    return said + f" Scrobbling as {user}."
-            except LastfmError as exc:
-                raise ValueError(str(exc))
-            return said + (" Press Connect Last.fm to scrobble." if a["shared_secret"]
-                           else " Add the shared secret and connect to scrobble.")
+        if service == "koito":
+            if not (a["url"] and a["token"]):
+                raise ValueError("Enter the Koito address and an API key (Koito: Settings → API keys).")
+            r = http.get(f"{a['url']}/apis/listenbrainz/1/validate-token", headers={"Authorization": f"Token {a['token']}"})
+            if r.status_code == 401:
+                raise ValueError("Koito says that API key isn't valid.")
+            r.raise_for_status()
+            r = http.get(f"{a['url']}/apis/web/v1/top/artists", params={"period": "all_time", "limit": 1},
+                         headers={"Authorization": f"Token {a['token']}"})
+            r.raise_for_status()
+            count = r.json().get("total_record_count")
+            return "Connected to Koito" + (f": {count:,} artists in your history." if count is not None else ".")
         if service == "navidrome":
             if not (a["url"] and a["username"] and a["password"]):
                 raise ValueError("Enter the Navidrome address, username and password.")
@@ -478,6 +386,14 @@ def check_account(service, a):
             if reply.get("status") != "ok":
                 raise ValueError(f"Navidrome says: {reply.get('error', {}).get('message', 'login failed')}")
             return f"Connected to Navidrome {reply.get('serverVersion', '')}".strip() + "."
+        if service == "discogs":
+            if not a["token"]:
+                raise ValueError("Enter a Discogs personal access token.")
+            r = http.get(f"{DISCOGS_API}/oauth/identity", headers={"Authorization": f"Discogs token={a['token']}"})
+            if r.status_code == 401:
+                raise ValueError("Discogs says that token isn't valid.")
+            r.raise_for_status()
+            return f"Connected as {r.json().get('username', 'your account')}."
     raise HTTPException(404, "No such account.")
 
 
@@ -509,13 +425,12 @@ pending_lock = threading.Lock()
 
 
 def scrobble_targets(settings):
-    """The services to scrobble to: switched on and fully set up."""
+    """The services to scrobble to: switched on and set up."""
     targets = []
     if settings["scrobble"] and settings["listenbrainz"]["token"]:
         targets.append("listenbrainz")
-    a = settings["lastfm"]
-    if settings["scrobble_lastfm"] and a["api_key"] and a["shared_secret"] and a["session_key"]:
-        targets.append("lastfm")
+    if settings["scrobble_koito"] and settings["koito"]["url"] and settings["koito"]["token"]:
+        targets.append("koito")
     return targets
 
 
@@ -534,52 +449,34 @@ def listen_payload(track, listened_at=None):
     return listen
 
 
-def lastfm_payload(track, listened_at=None):
-    """A scrobble in Last.fm's format."""
-    entry = {"artist": track["artist"], "track": track["title"], "album": track["album"]}
-    if track.get("seconds"):
-        entry["duration"] = int(track["seconds"])
-    if track.get("recording_mbid"):
-        entry["mbid"] = track["recording_mbid"]
-    if listened_at:
-        entry["timestamp"] = listened_at
-    return entry
+def koito_base(url):
+    """A Koito address without a trailing slash or the /apis/listenbrainz part people sometimes paste."""
+    return re.sub(r"/apis/listenbrainz(/1)?/?$", "", url.strip().rstrip("/"), flags=re.I).rstrip("/")
 
 
-def submit_listens(token, listen_type, listens):
-    r = httpx.post(f"{LB_API}/submit-listens", timeout=20,
+def listen_api(service, settings):
+    """(submit-listens base URL, token) for a scrobbling service. Koito speaks ListenBrainz's API."""
+    if service == "koito":
+        return f"{settings['koito']['url']}/apis/listenbrainz/1", settings["koito"]["token"]
+    return LB_API, settings["listenbrainz"]["token"]
+
+
+def submit_listens(api, token, listen_type, listens):
+    r = httpx.post(f"{api}/submit-listens", timeout=20,
                    headers={"Authorization": f"Token {token}"},
                    json={"listen_type": listen_type, "payload": listens})
     r.raise_for_status()
 
 
-def submit_scrobbles(a, entries):
-    """Send up to 50 scrobbles to Last.fm in one call."""
-    params = {"sk": a["session_key"]}
-    for i, entry in enumerate(entries):
-        params.update({f"{key}[{i}]": value for key, value in entry.items()})
-    lastfm_call(a, "track.scrobble", params, sign=True, post=True)
-
-
 def send_now(service, settings, track, kind, listened_at):
     """Send one listen to one service. Returns True if it went through. A finished listen that
     couldn't be sent for a reason that may pass (the service is down) is queued for later."""
-    if service == "listenbrainz":
-        token = settings["listenbrainz"]["token"]
-        payload = listen_payload(track, listened_at if kind == "single" else None)
-        send = lambda: submit_listens(token, kind, [payload])
-    else:
-        a = settings["lastfm"]
-        payload = lastfm_payload(track, listened_at if kind == "single" else None)
-        send = ((lambda: lastfm_call(a, "track.updateNowPlaying", {**payload, "sk": a["session_key"]},
-                                     sign=True, post=True))
-                if kind == "playing_now" else (lambda: submit_scrobbles(a, [payload])))
+    payload = listen_payload(track, listened_at if kind == "single" else None)
     try:
-        send()
+        submit_listens(*listen_api(service, settings), kind, [payload])
         return True
-    except (httpx.HTTPError, LastfmError) as exc:
-        retry = not isinstance(exc, LastfmError) or exc.code in LASTFM_RETRY
-        if kind == "single" and retry:  # "now playing" is only a live status; not worth keeping
+    except httpx.HTTPError:
+        if kind == "single":  # "now playing" is only a live status; not worth keeping
             with pending_lock:
                 pending = read_pending()
                 pending[service] = (pending.get(service, []) + [payload])[-500:]
@@ -631,25 +528,14 @@ def send_pending():
             return
         settings = read_settings()
         targets = scrobble_targets(settings)
-        if "listenbrainz" in targets and pending.get("listenbrainz"):
-            try:
-                submit_listens(settings["listenbrainz"]["token"], "import", pending["listenbrainz"])
-                pending["listenbrainz"] = []
-            except httpx.HTTPError:
-                pass
-        if "lastfm" in targets and pending.get("lastfm"):
-            cutoff = time.time() - 14 * 86400  # Last.fm turns down scrobbles older than two weeks
-            left = [e for e in pending["lastfm"] if e.get("timestamp", 0) > cutoff]
-            while left:
+        for service in targets:
+            if pending.get(service):
                 try:
-                    submit_scrobbles(settings["lastfm"], left[:50])
-                except LastfmError as exc:
-                    if exc.code in LASTFM_RETRY:
-                        break
+                    submit_listens(*listen_api(service, settings), "import", pending[service])
+                    pending[service] = []
                 except httpx.HTTPError:
-                    break
-                left = left[50:]  # sent, or turned down for good
-            pending["lastfm"] = left
+                    pass
+        pending.pop("lastfm", None)  # left over from when Crate scrobbled to Last.fm too
         write_pending(pending)
 
 
@@ -687,6 +573,9 @@ def build_playlist(name):
             path.read_text(), folder, listenbrainz_token(), skip=skip,
             progress=lambda done, total: state.update(playlist={"name": name, "done": done, "total": total}),
         )
+        for artist, album in previews.parse_picks(path.read_text()):  # covers for the table, ready before it's opened
+            with contextlib.suppress(Exception):
+                album_art(artist, album)
     except Exception as exc:
         (preview_dir(name)).mkdir(parents=True, exist_ok=True)
         (preview_dir(name) / "playlist.json").write_text(json.dumps(
@@ -839,7 +728,7 @@ def read_marks():
 
 class MarkIn(BaseModel):
     key: str
-    mark: Literal["got", "love", "pass"] | None
+    mark: Literal["got", "love", "want", "pass"] | None
 
 
 @app.get("/api/marks")
@@ -883,11 +772,19 @@ def get_pick(name: str):
     return find_pick(name)[0].read_text()
 
 
+def move_sidecar(path, folder):
+    """A run's .json sidecar (seeds and shortlist) goes wherever its .md goes."""
+    sidecar = path.with_suffix(".json")
+    if sidecar.exists():
+        sidecar.replace(folder / sidecar.name)
+
+
 @app.post("/api/picks/{name}/archive")
 def archive_pick(name: str):
     path, archived = find_pick(name)
     if not archived:
         path.replace(ARCHIVE / name)
+        move_sidecar(path, ARCHIVE)
         remove_playlist(name)
     return {"ok": True}
 
@@ -897,6 +794,7 @@ def restore_pick(name: str):
     path, archived = find_pick(name)
     if archived:
         path.replace(PICKS / name)
+        move_sidecar(path, PICKS)
     return {"ok": True}
 
 
@@ -907,6 +805,7 @@ def delete_pick(name: str):
     if not archived:
         raise HTTPException(409, "Archive this run before deleting it.")
     path.unlink()
+    path.with_suffix(".json").unlink(missing_ok=True)
     remove_playlist(name)
     return {"ok": True}
 
@@ -932,6 +831,111 @@ def make_playlist(name: str):
     state["playlist"] = {"name": name, "done": 0, "total": 0}
     threading.Thread(target=build_playlist, args=(name,), daemon=True).start()
     return {"ok": True}
+
+
+NO_ART_RETRY = 24 * 3600  # look again for covers that weren't found after a day (thumbnails may still be coming)
+
+
+def known_art(artist, album):
+    """A cover URL a preview playlist already found for this album (from ListenBrainz), or None."""
+    key = f"{artist}|{album}".lower()
+    for manifest in PREVIEWS.glob("*/playlist.json"):
+        with contextlib.suppress(OSError, ValueError):
+            for t in json.loads(manifest.read_text()).get("tracks", []):
+                if f"{t['artist']}|{t['album']}".lower() == key and "coverartarchive.org" in (t.get("art") or ""):
+                    return t["art"]
+    return None
+
+
+def album_art(artist, album):
+    """The cached cover file for an album, downloading it the first time. None if there isn't one."""
+    import previews
+
+    name = hashlib.sha1(f"{previews.fold(artist)}|{previews.bare(album)}".encode()).hexdigest()
+    jpg, none = ART / f"{name}.jpg", ART / f"{name}.none"
+    if jpg.exists():
+        return jpg
+    if none.exists() and time.time() - none.stat().st_mtime < NO_ART_RETRY:
+        return None
+    with art_lock:
+        if jpg.exists():  # another request fetched it while this one waited
+            return jpg
+        lookup = previews.Lookup(None)
+        try:
+            return fetch_art(lookup, artist, album, jpg, none)
+        finally:
+            lookup.http.close()
+
+
+def fetch_art(lookup, artist, album, jpg, none):
+    """Try Cover Art Archive (through MusicBrainz), then Discogs. Saves the first image that downloads."""
+    import previews
+
+    busy = False  # a source failed in a way that may pass, so don't mark the album as having no cover
+
+    def caa_urls():
+        nonlocal busy
+        if url := known_art(artist, album):
+            yield url
+        q = lambda text: text.replace('"', "")
+        found = lookup.mb("release-group", query=f'releasegroup:"{q(album)}" AND artist:"{q(artist)}"', limit=25)
+        if found is None:  # MusicBrainz kept answering "busy"
+            busy = True
+            return
+        for g in found.get("release-groups", []):
+            if previews.bare(g["title"]) == previews.bare(album) and any(
+                    previews.fold(artist) in (previews.fold(c.get("name")), previews.fold(c.get("artist", {}).get("name")))
+                    for c in g.get("artist-credit", []) if isinstance(c, dict)):
+                yield f"https://coverartarchive.org/release-group/{g['id']}/front-250"
+                return
+
+    def discogs_urls():
+        nonlocal busy
+        token = read_settings()["discogs"]["token"]
+        if not token:
+            return
+        want = previews.bare(f"{artist} {album}")  # Discogs titles are "Artist - Album"; bare() drops its "(2)"s
+        for kind in ("master", "release"):
+            r = lookup.http.get(f"{DISCOGS_API}/database/search", headers={"Authorization": f"Discogs token={token}"},
+                                params={"type": kind, "artist": artist, "release_title": album, "per_page": 10})
+            if r.status_code != 200:
+                busy = True
+                return
+            for hit in r.json().get("results", []):
+                image = hit.get("cover_image") or ""
+                if previews.bare(hit.get("title")) == want and image and not image.endswith("spacer.gif"):
+                    yield image
+                    return
+
+    for source in (caa_urls, discogs_urls):
+        try:
+            for url in source():
+                resp = lookup.http.get(url)  # follows Cover Art Archive's redirects to archive.org
+                if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
+                    ART.mkdir(exist_ok=True)
+                    tmp = jpg.with_suffix(".tmp")
+                    tmp.write_bytes(resp.content)
+                    tmp.replace(jpg)
+                    none.unlink(missing_ok=True)
+                    return jpg
+                busy = busy or resp.status_code != 404
+        except httpx.HTTPError:
+            busy = True
+    if not busy:  # every source answered and none had a cover
+        ART.mkdir(exist_ok=True)
+        none.touch()
+    return None
+
+
+@app.get("/api/art")
+def get_art(artist: str, album: str):
+    try:
+        path = album_art(artist, album)
+    except httpx.HTTPError:
+        path = None
+    if not path:
+        raise HTTPException(404, "No cover found.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
 
 
 PREVIEW_FILE = re.compile(r"\d{2}\.(webm|m4a|mp4|opus|ogg)")
