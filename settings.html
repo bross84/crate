@@ -156,11 +156,31 @@
               <option value="none">No model: Crate chooses on its own</option>
             </select>
           </label>
-          <label class="field" data-for="openai">API address <input name="base_url" type="url" spellcheck="false"></label>
+          <label class="field" data-for="openai">API
+            <select id="apiPreset">
+              <option value="">Default</option>
+              <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+              <option value="https://api.openai.com/v1">OpenAI</option>
+              <option value="https://api.anthropic.com/v1">Anthropic</option>
+              <option value="https://generativelanguage.googleapis.com/v1beta/openai">Google Gemini</option>
+              <option value="https://api.mistral.ai/v1">Mistral</option>
+              <option value="https://api.groq.com/openai/v1">Groq</option>
+              <option value="https://api.deepseek.com/v1">DeepSeek</option>
+              <option value="https://api.x.ai/v1">xAI (Grok)</option>
+              <option value="https://api.together.xyz/v1">Together AI</option>
+              <option value="http://localhost:11434/v1">Ollama on this machine</option>
+              <option value="http://localhost:1234/v1">LM Studio on this machine</option>
+              <option value="other">Other address…</option>
+            </select>
+          </label>
+          <label class="field" data-for="openai" id="apiAddress">API address <input name="base_url" type="url" spellcheck="false" placeholder="https://…/v1"></label>
           <label class="field" data-for="openai">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
           <label class="field" data-for="openai claude">Model <input name="model" list="modelList" spellcheck="false" autocapitalize="off"></label>
           <datalist id="modelList"></datalist>
         </div>
+        <p class="hint" id="localHint" hidden>In Docker, “this machine” is the container: use
+          <code>http://host.docker.internal:11434/v1</code> (Ollama) or <code>:1234</code> (LM Studio) instead,
+          and have the model server listen on all interfaces, not just localhost.</p>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
       </fieldset>
 
@@ -344,6 +364,7 @@
         }
       }
     }
+    delete $("#apiPreset").dataset.touched;  // match the dropdown to the saved address again
     showModelFields();
     acctDirty = false;
   }
@@ -356,7 +377,15 @@
     const backend = $("#modelBackend").value || d.backend;
     $("#modelBackend").options[0].textContent = `Default (${PROVIDER_NAMES[d.backend] || d.backend})`;
     for (const label of box.querySelectorAll("[data-for]")) label.hidden = !label.dataset.for.split(" ").includes(backend);
-    box.querySelector('[name="base_url"]').placeholder = d.base_url || "";
+    // The API dropdown mirrors the address box: a known address picks its provider, anything else is "Other".
+    const address = box.querySelector('[name="base_url"]'), preset = $("#apiPreset");
+    const presetName = (url) => [...preset.options].find((o) => o.value && o.value === url)?.textContent;
+    preset.options[0].textContent = `Default (${presetName(d.base_url) || d.base_url})`;
+    if (!preset.dataset.touched) {
+      preset.value = !address.value ? "" : presetName(address.value) ? address.value : "other";
+    }
+    $("#apiAddress").hidden = backend !== "openai" || preset.value !== "other";
+    $("#localHint").hidden = backend !== "openai" || !/localhost|127\.0\.0\.1|host\.docker\.internal/.test(address.value);
     const model = box.querySelector('[name="model"]');
     model.placeholder = backend === "claude" ? (d.claude_model || "Claude Code's default") : (d.model || "e.g. anthropic/claude-haiku-5.5");
     const key = box.querySelector('[name="api_key"]');
@@ -364,16 +393,30 @@
     if (backend === "claude" && !d.claude_installed) say(box.querySelector(".msg"), "Claude Code isn’t installed on this server.", true);
   }
   $("#modelBackend").addEventListener("change", showModelFields);
+  $("#apiPreset").addEventListener("change", () => {
+    const preset = $("#apiPreset"), address = document.querySelector('[data-service="model"] [name="base_url"]');
+    preset.dataset.touched = "1";
+    if (preset.value !== "other") address.value = preset.value;  // "" is the default address
+    else if (!address.value) setTimeout(() => address.focus());
+    acctDirty = true; say($("#acctMsg"), "Unsaved changes");
+    $("#modelList").replaceChildren();
+    modelsFor = null;
+    showModelFields();
+  });
+  document.querySelector('[data-service="model"] [name="base_url"]').addEventListener("input", showModelFields);
 
   // Fill the model list from the provider (most OpenAI-compatible APIs list their models at /models).
   let modelsFor = null;
   async function loadModels() {
     const box = document.querySelector('[data-service="model"]');
     const base = box.querySelector('[name="base_url"]').value.trim();
-    if (modelsFor === base) return;
-    modelsFor = base;
+    const key = box.querySelector('[name="api_key"]').value.trim();
+    if (modelsFor === base + "\n" + key) return;
+    modelsFor = base + "\n" + key;
     try {
-      const ids = await api(`/api/models?${new URLSearchParams({ base_url: base })}`);
+      const ids = await api("/api/models", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ base_url: base, api_key: key }),
+      });
       $("#modelList").replaceChildren(...ids.map((id) => Object.assign(document.createElement("option"), { value: id })));
     } catch { modelsFor = null; }
   }

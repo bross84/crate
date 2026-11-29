@@ -8,6 +8,8 @@ services:
       - "8095:8095"
     volumes:
       - ./data:/data   # picks, marks, settings, previews and covers
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets Crate reach a model server (Ollama, LM Studio) on this machine
     environment:
       - TZ=America/New_York   # the schedule uses this clock
       # Optional defaults for Settings → Model (what's saved in Settings wins):

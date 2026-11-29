@@ -457,15 +457,24 @@ def check_model(cfg):
     return f"{name} answered: “{reply.strip()[:40]}”."
 
 
-@app.get("/api/models")
-def list_models(base_url: str = ""):
+class ModelsIn(BaseModel):
+    base_url: str = ""
+    api_key: str = ""  # one typed on the page but not saved yet; blank uses the saved key
+
+
+@app.post("/api/models")
+def list_models(body: ModelsIn):
     """Model names the provider offers, for the picker. OpenAI-compatible APIs list them at /models."""
-    url = (base_url or model_config()["base_url"]).rstrip("/")
+    cfg = model_config()
+    url = (body.base_url.strip() or cfg["base_url"]).rstrip("/")
     if not re.match(r"https?://", url):
         raise HTTPException(400, "Bad address.")
-    key = model_config()["api_key"]
+    key = body.api_key.strip() or cfg["api_key"]
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    if key and "api.anthropic.com" in url:  # Anthropic lists models with its own key header
+        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
     try:
-        r = httpx.get(f"{url}/models", timeout=20, headers={"Authorization": f"Bearer {key}"} if key else {})
+        r = httpx.get(f"{url}/models", timeout=20, headers=headers)
         r.raise_for_status()
         return sorted({m["id"] for m in r.json().get("data", []) if isinstance(m, dict) and m.get("id")})
     except (httpx.HTTPError, ValueError, AttributeError):
