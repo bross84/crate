@@ -193,10 +193,15 @@ def run_openai(prompt, cfg, timeout=TIMEOUT_SECONDS, max_tokens=None):
         except ValueError:
             detail = r.text
         raise RuntimeError(f"{r.status_code} from {url}: {str(detail)[:300]}")
-    choices = r.json().get("choices") or []
-    output = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+    choice = (r.json().get("choices") or [{}])[0]
+    content = (choice.get("message") or {}).get("content") or ""
+    if isinstance(content, list):  # some providers send the reply as a list of parts
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    output = str(content).strip()
     if not output:
-        raise RuntimeError("The model returned no output.")
+        why = choice.get("finish_reason")
+        hint = " It ran out of room, likely spent on reasoning." if why == "length" else ""
+        raise RuntimeError(f"The model returned no output (finish reason: {why or 'none given'}).{hint}")
     return output
 
 
@@ -450,7 +455,8 @@ def check_model(cfg):
     if cfg["backend"] == "openai" and not cfg["model"]:
         raise ValueError("Choose a model.")
     try:
-        reply = run_model("Reply with the single word OK.", cfg, timeout=60, max_tokens=5)
+        # No token limit: models that reason first can use up a small one before they say anything.
+        reply = run_model("Reply with the single word OK.", cfg, timeout=90)
     except (RuntimeError, TimeoutError) as exc:
         raise ValueError(f"That didn't work: {str(exc)[:300]}")
     name = cfg["model"] or "Claude Code's default model"
