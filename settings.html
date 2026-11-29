@@ -47,6 +47,7 @@
   .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: .6rem; }
   .msg { color: var(--muted); font-size: .9rem; min-height: 1.3em; }
   .dry-meta { margin: 1rem 0 .5rem; font-size: .9rem; color: var(--muted); }
+  .dry-meta .dry-warn { color: var(--ink); }
   table.dry { width: 100%; border-collapse: collapse; font-size: .9rem; }
   table.dry th { text-align: left; font-weight: 700; color: var(--muted); border-bottom: 2px solid var(--rule); padding: .35rem .5rem .35rem 0; }
   table.dry td { vertical-align: top; border-bottom: 1px solid var(--rule); padding: .5rem .5rem .5rem 0; }
@@ -190,7 +191,7 @@
         <p class="hint" id="localHint" hidden>In Docker, “this machine” is the container: use
           <code>http://host.docker.internal:11434/v1</code> (Ollama) or <code>:1234</code> (LM Studio) instead,
           and have the model server listen on all interfaces, not just localhost.</p>
-        <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
+        <div class="row"><button class="ghost" type="button" data-test>Test</button><button class="ghost" type="submit">Save</button><span class="msg" role="status"></span></div>
       </fieldset>
 
       <fieldset class="history">
@@ -479,7 +480,7 @@
         const r = await api(`/api/settings/test/${box.dataset.service}`, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(accountValues(box.dataset.service)),
         });
-        say(msg, r.message, !r.ok);
+        say(msg, r.ok && acctDirty ? `${r.message} Press Save to keep it.` : r.message, !r.ok);
         msg.classList.toggle("ok", r.ok);
       } catch (e) { say(msg, e.message, true); }
       btn.disabled = false;
@@ -512,7 +513,11 @@
     const r = d.result;
     say($("#dryMsg"), d.finished ? `Done in ${Math.round(d.finished - d.started)}s.` : "Done.");
     $("#dryMsg").classList.add("ok");
-    $("#dryMeta").textContent = `Chosen by ${r.chosen_by} from a shortlist of ${r.shortlist}. Started from ${r.seeds.join(", ")}.`;
+    $("#dryMeta").replaceChildren(`Chosen by ${r.chosen_by} from a shortlist of ${r.shortlist}. Started from ${r.seeds.join(", ")}.`);
+    if (r.model_problem) {
+      const warn = el("strong", "dry-warn", ` The model wasn’t used: ${r.model_problem}.`);
+      $("#dryMeta").append(warn);
+    }
     $("#dryRows").replaceChildren(...r.picks.map((p) => {
       const tr = el("tr");
       const pick = el("td");
@@ -536,6 +541,10 @@
   }
   $("#dryBtn").onclick = async () => {
     $("#dryMsg").classList.remove("ok");
+    if (acctDirty) {  // a dry run uses what's saved, so unsaved changes would be silently left out
+      say($("#dryMsg"), "You have unsaved changes under Model and accounts. Save them first, so the dry run uses them.", true);
+      return;
+    }
     $("#dryResult").hidden = true;
     try {
       showDry(await api("/api/dry-run", { method: "POST" }));

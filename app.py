@@ -276,9 +276,16 @@ def dry_run():
                 p["songs"] = [title for title, *_ in lookup.popular_songs(p["artist_mbid"], p["album"])][:previews.SONGS_PER_ALBUM]
             except Exception:
                 p["songs"] = []
+        failed = next((n for n in notes if n.startswith("The model step failed")), None)
+        problem = None
+        if not by_model:  # say why up front, not in a note under the table
+            m = re.match(r"The model step failed \((.*)\), so Crate", failed or "")
+            problem = ("no model is selected" if cfg["backend"] == "none"
+                       else m.group(1) if m else "it didn't answer")
         dry["result"] = {
-            "chosen_by": f"{cfg['model'] or 'Claude Code'}" if by_model else "Crate (no model)",
-            "seeds": [s.name for s in shortlist.seeds], "notes": notes,
+            "chosen_by": (cfg["model"] or "Claude Code") if by_model else "Crate",
+            "model_problem": problem,
+            "seeds": [s.name for s in shortlist.seeds], "notes": [n for n in notes if n != failed],
             "shortlist": len(shortlist.picks), "picks": final,
         }
     except TimeoutError:
