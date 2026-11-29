@@ -450,7 +450,8 @@ def listen_payload(track, listened_at=None):
 
 
 def koito_base(url):
-    """A Koito address without a trailing slash or the /apis/listenbrainz part people sometimes paste."""
+    """A Koito address without a trailing slash or the /apis/listenbrainz part people sometimes paste.
+    Ported from Aurral's normalizeKoitoBaseUrl (github.com/lklynet/aurral, MIT License)."""
     return re.sub(r"/apis/listenbrainz(/1)?/?$", "", url.strip().rstrip("/"), flags=re.I).rstrip("/")
 
 

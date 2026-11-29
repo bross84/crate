@@ -157,3 +157,10 @@ The server listens on all network interfaces and has no login: anyone who can op
 
 These files hold credentials or personal listening data. They're git-ignored and never committed:
 `settings.json`, `.env`, `prompt.md`, `marks.json`, `schedule.json`, `listens.pending.json`, `cache.json`, `picks/`, `previews/`, `art/`, and `data/` when you run Crate in Docker.
+
+## Credits
+
+Parts of Crate are based on [Aurral](https://github.com/lklynet/aurral) by lklynet (MIT License):
+
+- The Koito connector follows Aurral's: the endpoints it calls, the `Token` API-key header, and the address cleanup that strips a pasted `/apis/listenbrainz` path (`koito_base()` in `app.py` is a port of Aurral's `normalizeKoitoBaseUrl`).
+- The ideas behind `discover.py`'s seed selection come from Aurral's recommendation pipeline: mixing seeds from liked artists and listening history, and adding a second hop through lesser-known similar artists to reach deeper cuts. Crate's code is its own, written in Python.
