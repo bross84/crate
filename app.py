@@ -205,35 +205,42 @@ def run_openai(prompt, cfg, timeout=TIMEOUT_SECONDS, max_tokens=None):
     return output
 
 
+def choose_picks(tag="run"):
+    """The whole pick process, without saving anything: shortlist, then the model's (or Crate's) choice.
+    Returns (final picks, the Shortlist, notes, model config, whether the model chose them)."""
+    accounts = read_settings()
+    marks = read_marks()
+    suggested, recent_artists, recent_seeds = run_history()
+    history = ({"source": "koito", **accounts["koito"]} if accounts["history"] == "koito"
+               else {"source": "listenbrainz", "user": accounts["listenbrainz"]["username"]})
+    engine = discover.Engine(
+        history, accounts["listenbrainz"]["token"], accounts["navidrome"],
+        cache_path=CACHE, log=lambda m: print(f"[{tag}] {m}", flush=True))
+    shortlist = engine.build_shortlist(marks, suggested, recent_artists, recent_seeds)
+    notes = shortlist.notes
+    choices = None
+    cfg = model_config(accounts)
+    if cfg["backend"] != "none":
+        try:
+            prompt = discover.model_prompt(shortlist.picks, read_prompt(), marks)
+            choices = discover.parse_choices(run_model(prompt, cfg))
+        except Exception as exc:
+            notes = notes + [f"The model step failed ({str(exc)[:200]}), so Crate chose these on its own."]
+    final = discover.choose(shortlist.picks, choices)
+    if not final:
+        raise RuntimeError("No candidates were left after filtering. Try again later.")
+    return final, shortlist, notes, cfg, bool(choices)
+
+
 def run_picks():
     name = None
     try:
-        accounts = read_settings()
-        marks = read_marks()
-        suggested, recent_artists, recent_seeds = run_history()
-        history = ({"source": "koito", **accounts["koito"]} if accounts["history"] == "koito"
-                   else {"source": "listenbrainz", "user": accounts["listenbrainz"]["username"]})
-        engine = discover.Engine(
-            history, accounts["listenbrainz"]["token"], accounts["navidrome"],
-            cache_path=CACHE, log=lambda m: print(f"[run] {m}", flush=True))
-        shortlist = engine.build_shortlist(marks, suggested, recent_artists, recent_seeds)
-        notes = shortlist.notes
-        choices = None
-        cfg = model_config(accounts)
-        if cfg["backend"] != "none":
-            try:
-                prompt = discover.model_prompt(shortlist.picks, read_prompt(), marks)
-                choices = discover.parse_choices(run_model(prompt, cfg))
-            except Exception as exc:
-                notes = notes + [f"The model step failed ({str(exc)[:200]}), so Crate chose these on its own."]
-        final = discover.choose(shortlist.picks, choices)
-        if not final:
-            raise RuntimeError("No candidates were left after filtering. Try again later.")
+        final, shortlist, notes, cfg, by_model = choose_picks()
         name = datetime.now().strftime("%Y-%m-%d_%H%M") + ".md"
         (PICKS / name).write_text(discover.render(final, shortlist.seeds, notes))
         (PICKS / name).with_suffix(".json").write_text(json.dumps({
-            "backend": cfg["backend"] if choices else "none",
-            "model": cfg["model"] if choices else "",
+            "backend": cfg["backend"] if by_model else "none",
+            "model": cfg["model"] if by_model else "",
             "seeds": [vars(s) for s in shortlist.seeds],
             "picks": final,
             "shortlist": shortlist.picks,
@@ -248,6 +255,53 @@ def run_picks():
         state["running"] = False
     if name:
         build_playlist(name)  # the picks show right away; the playlist fills in behind them
+
+
+# --- Dry run: the whole pick process, shown on the settings page; nothing saved or downloaded ---
+
+dry = {"running": False, "started": None, "finished": None, "error": None, "result": None}
+
+
+def dry_run():
+    import previews
+
+    try:
+        final, shortlist, notes, cfg, by_model = choose_picks("dry run")
+        # The songs a playlist would start from: each album's most-played on ListenBrainz. A real
+        # playlist then finds them on YouTube, and ranks the tracklist by views when ListenBrainz
+        # knows too few; both need yt-dlp, so a dry run stops here.
+        lookup = previews.Lookup(listenbrainz_token())
+        for p in final:
+            try:
+                p["songs"] = [title for title, *_ in lookup.popular_songs(p["artist_mbid"], p["album"])][:previews.SONGS_PER_ALBUM]
+            except Exception:
+                p["songs"] = []
+        dry["result"] = {
+            "chosen_by": f"{cfg['model'] or 'Claude Code'}" if by_model else "Crate (no model)",
+            "seeds": [s.name for s in shortlist.seeds], "notes": notes,
+            "shortlist": len(shortlist.picks), "picks": final,
+        }
+    except TimeoutError:
+        dry["error"] = f"Stopped after {TIMEOUT_SECONDS // 60} minutes without finishing."
+    except Exception as exc:
+        dry["error"] = f"Dry run failed: {str(exc)[-1500:]}"
+    finally:
+        dry.update(running=False, finished=time.time())
+
+
+@app.post("/api/dry-run", status_code=202)
+def start_dry_run():
+    with lock:
+        if state["running"] or dry["running"]:
+            raise HTTPException(409, "A run is already in progress.")
+        dry.update(running=True, started=time.time(), finished=None, error=None, result=None)
+    threading.Thread(target=dry_run, daemon=True).start()
+    return dry
+
+
+@app.get("/api/dry-run")
+def get_dry_run():
+    return dry
 
 
 # --- Accounts: saved from the settings page ---
@@ -713,7 +767,7 @@ def get_state():
 def try_start_run():
     """Start a run in the background. False if one is already going."""
     with lock:
-        if state["running"]:
+        if state["running"] or dry["running"]:
             return False
         state.update(running=True, started=time.time(), error=None)
     threading.Thread(target=run_picks, daemon=True).start()
@@ -754,15 +808,19 @@ def next_run(sched, now=None):
 
 
 def scheduler():
-    fired = None  # the minute we last started a run for, so each slot runs once
+    fired = None    # the minute we last started a run for, so each slot runs once
+    waiting = None  # when a due run started waiting for a dry run to finish
     while True:
         now = datetime.now()
         sched = read_schedule()
         slot = now.strftime("%Y-%m-%d %H:%M")
         if (sched.enabled and now.weekday() in sched.days
                 and now.strftime("%H:%M") == sched.time and slot != fired):
-            fired = slot
-            try_start_run()  # skipped quietly if a run is already going
+            fired, waiting = slot, now
+        if waiting:
+            # A real run already going counts; a dry run is waited out, for up to half an hour.
+            if state["running"] or try_start_run() or now - waiting > timedelta(minutes=30):
+                waiting = None
         time.sleep(20)
 
 

@@ -104,7 +104,7 @@ Crate has to be running for scheduled runs to happen.
 
 ## Choosing a model
 
-Pick the model under **Settings → Model**, and press **Test** to check it.
+Pick the model under **Settings → Model**, and press **Test** to check it. To see what a full run would pick with your settings, use **Dry run** at the bottom of Settings: it runs the whole process and shows the picks and the songs each preview playlist would start from, without saving a list, downloading anything or counting toward what's been suggested.
 
 - **OpenAI-compatible API** (the default in Docker): OpenRouter, OpenAI, Ollama, LM Studio or anything else that speaks the OpenAI chat API. Enter the API address (OpenRouter's, `https://openrouter.ai/api/v1`, if you leave it blank), your key, and a model. The model box lists what the provider offers. A run is a single request with no tool calls: with OpenRouter and `anthropic/claude-haiku-5.5` it costs well under a cent, and small local models handle it too.
 - **Claude Code** (the default without Docker): uses the `claude` command and its login on the server. Leave the model blank for Claude Code's default, or enter one like `claude-haiku-5-5`. To bill an Anthropic API key instead of a Claude subscription, set `ANTHROPIC_API_KEY` in Crate's environment.

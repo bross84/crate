@@ -46,6 +46,15 @@
   }
   .row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: .6rem; }
   .msg { color: var(--muted); font-size: .9rem; min-height: 1.3em; }
+  .dry-meta { margin: 1rem 0 .5rem; font-size: .9rem; color: var(--muted); }
+  table.dry { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  table.dry th { text-align: left; font-weight: 700; color: var(--muted); border-bottom: 2px solid var(--rule); padding: .35rem .5rem .35rem 0; }
+  table.dry td { vertical-align: top; border-bottom: 1px solid var(--rule); padding: .5rem .5rem .5rem 0; }
+  table.dry .kind { display: inline-block; font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  table.dry .album { font-weight: 700; }
+  table.dry .songs { color: var(--muted); }
+  .dry-notes { font-size: .85rem; color: var(--muted); padding-left: 1.1rem; }
+  @media (max-width: 640px) { table.dry thead { display: none; } table.dry td { display: block; border: 0; padding: .15rem 0; } table.dry tr { display: block; border-bottom: 1px solid var(--rule); padding: .5rem 0; } }
   .msg.err { color: var(--accent); }
 
   textarea {
@@ -244,6 +253,25 @@
         <span class="msg" id="acctMsg" role="status"></span>
       </div>
     </form>
+  </section>
+
+  <section aria-labelledby="dryHead">
+    <h2 id="dryHead">Dry run</h2>
+    <p class="hint">Runs the whole pick process with your saved settings, prompt and model, and shows what it would
+      pick and which songs would start each album's preview playlist. Nothing is saved, nothing is downloaded,
+      and the next real run isn't affected. It takes about a minute. Save any changes above first.</p>
+    <div class="row">
+      <button class="ghost" type="button" id="dryBtn">Start dry run</button>
+      <span class="msg" id="dryMsg" role="status"></span>
+    </div>
+    <div id="dryResult" hidden>
+      <p class="dry-meta" id="dryMeta"></p>
+      <table class="dry">
+        <thead><tr><th>Pick</th><th>Why it fits</th><th>Playlist songs</th></tr></thead>
+        <tbody id="dryRows"></tbody>
+      </table>
+      <ul class="dry-notes" id="dryNotes"></ul>
+    </div>
   </section>
 </div>
 
@@ -467,6 +495,54 @@
     } catch (err) { say($("#acctMsg"), err.message, true); }
   };
   window.addEventListener("beforeunload", (e) => { if (acctDirty) e.preventDefault(); });
+
+  // --- Dry run ---
+  const KIND_LABELS = { close: "Close match", deep: "Deep cut", lesser: "Overlooked album", wildcard: "Wildcard" };
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function showDry(d) {
+    const btn = $("#dryBtn");
+    btn.disabled = d.running;
+    if (d.running) {
+      const secs = Math.round(Date.now() / 1000 - d.started);
+      say($("#dryMsg"), `Running… ${secs}s`);
+      return;
+    }
+    if (d.error) { say($("#dryMsg"), d.error, true); return; }
+    if (!d.result) { say($("#dryMsg"), ""); return; }
+    const r = d.result;
+    say($("#dryMsg"), d.finished ? `Done in ${Math.round(d.finished - d.started)}s.` : "Done.");
+    $("#dryMsg").classList.add("ok");
+    $("#dryMeta").textContent = `Chosen by ${r.chosen_by} from a shortlist of ${r.shortlist}. Started from ${r.seeds.join(", ")}.`;
+    $("#dryRows").replaceChildren(...r.picks.map((p) => {
+      const tr = el("tr");
+      const pick = el("td");
+      pick.append(el("span", "kind", KIND_LABELS[p.kind] || p.kind), el("br"),
+                  el("span", "album", p.album), ` (${p.year || "?"})`, el("br"), p.artist);
+      const songs = el("td", "songs");
+      if (p.songs && p.songs.length) p.songs.forEach((t, i) => { if (i) songs.append(el("br")); songs.append(t); });
+      else songs.textContent = "Not enough ListenBrainz data: a real playlist would rank the tracklist by YouTube views.";
+      tr.append(pick, el("td", null, p.why), songs);
+      return tr;
+    }));
+    $("#dryNotes").replaceChildren(...r.notes.map((n) => el("li", null, n)));
+    $("#dryResult").hidden = false;
+  }
+  async function pollDry() {
+    try {
+      const d = await api("/api/dry-run");
+      showDry(d);
+      if (d.running) setTimeout(pollDry, 1500);
+    } catch (e) { say($("#dryMsg"), e.message, true); }
+  }
+  $("#dryBtn").onclick = async () => {
+    $("#dryMsg").classList.remove("ok");
+    $("#dryResult").hidden = true;
+    try {
+      showDry(await api("/api/dry-run", { method: "POST" }));
+      pollDry();
+    } catch (e) { say($("#dryMsg"), e.message, true); }
+  };
+  pollDry();  // pick up a dry run that's going, or the last result
 
   loadPrompt().catch((e) => say($("#promptMsg"), `Couldn’t load the prompt: ${e.message}`, true));
   loadSchedule().catch((e) => say($("#schedMsg"), `Couldn’t load the schedule: ${e.message}`, true));
