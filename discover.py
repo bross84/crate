@@ -13,7 +13,8 @@
 Engine.build_shortlist() returns more candidates than a run needs. A model can choose from them
 (model_prompt() and parse_choices()), and choose() makes the final list either way.
 
-Run `uv run discover.py` for a dry run that prints a shortlist without saving anything.
+For a dry run, use Dry run on the settings page. From a checkout with settings.json next to this
+file, `uv run --with httpx discover.py` also prints a shortlist without saving anything.
 """
 import concurrent.futures
 import hashlib

@@ -10,8 +10,8 @@ fits, and the run is saved to picks/YYYY-MM-DD_HHMM.md with a .json sidecar next
 
 The model is set under Model on the settings page. CRATE_BACKEND, CRATE_BASE_URL, CRATE_API_KEY
 and CRATE_MODEL (environment or .env file) are the defaults for anything left blank there:
-  claude (default)  Claude Code: `claude -p`, with no tools
-  openai            any OpenAI-compatible model (OpenRouter, OpenAI, Ollama, LM Studio, ...)
+  openai (default)  any OpenAI-compatible model (OpenRouter, OpenAI, Ollama, LM Studio, ...)
+  claude            Claude Code: `claude -p`, with no tools
   none              no model: Crate chooses from the shortlist on its own
 
 Personal files (picks, marks, settings, previews, covers) live in CRATE_DATA, which defaults
@@ -76,7 +76,7 @@ load_dotenv()
 # Defaults for the Model settings; what's saved on the settings page wins.
 BACKENDS = ("openai", "claude", "none")
 ENV_MODEL = {
-    "backend": os.environ.get("CRATE_BACKEND", "claude").strip().lower(),
+    "backend": os.environ.get("CRATE_BACKEND", "openai").strip().lower(),
     "base_url": os.environ.get("CRATE_BASE_URL", ""),            # e.g. https://openrouter.ai/api/v1
     "api_key": os.environ.get("CRATE_API_KEY", ""),
     "model": os.environ.get("CRATE_MODEL", ""),

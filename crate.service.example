@@ -1,7 +1,7 @@
 # Optional: run Crate in the background as a systemd user service.
 # Copy to ~/.config/systemd/user/crate.service, fix the paths, then:
 #   systemctl --user daemon-reload && systemctl --user enable --now crate.service
-# PATH must include the directories holding `uv`, `node` (for yt-dlp) and, for the default backend, `claude`.
+# PATH must include the directories holding `uv`, `node` (for yt-dlp) and, if you use Claude Code as the model, `claude`.
 [Unit]
 Description=Crate music discovery page
 

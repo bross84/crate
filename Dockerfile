@@ -15,7 +15,6 @@ RUN if [ "$INSTALL_CLAUDE" = "true" ]; then npm install -g @anthropic-ai/claude-
 ENV UV_CACHE_DIR=/home/node/.cache/uv \
     UV_PYTHON_INSTALL_DIR=/home/node/.local/share/uv/python \
     CRATE_DATA=/data \
-    CRATE_BACKEND=openai \
     PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN mkdir -p /data && chown node:node /data /app
