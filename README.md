@@ -75,13 +75,12 @@ The numbers are at the top of `discover.py`.
 git clone https://github.com/bross84/crate.git
 cd crate
 cp docker-compose.example.yml docker-compose.yml
-echo "CRATE_API_KEY=your-openrouter-key" > .env       # from openrouter.ai/keys
 docker compose up -d --build
 ```
 
-The container uses an OpenAI-compatible API for the model step: OpenRouter with Claude Haiku 5.5 as set up in the example, which costs well under a cent a run. Change `CRATE_BASE_URL` and `CRATE_MODEL` for another provider or a local Ollama, or set `CRATE_BACKEND=none` and leave out the key. Your picks, marks, settings, previews and covers go in `./data`. Set `TZ` in the compose file so the schedule uses your clock. The container checks for a newer yt-dlp each time it starts.
+Then open the page, go to **Settings → Model**, and enter an API key and model (see [Choosing a model](#choosing-a-model)). Your picks, marks, settings, previews and covers go in `./data`. Set `TZ` in the compose file so the schedule uses your clock. The container checks for a newer yt-dlp each time it starts.
 
-To use Claude Code in the container instead, build with `--build-arg INSTALL_CLAUDE=true`, set `CRATE_BACKEND=claude`, and pass `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`).
+To use Claude Code in the container instead, build with `--build-arg INSTALL_CLAUDE=true`, choose **Claude Code** under Settings → Model, and pass `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) in the compose file's environment.
 
 **Without Docker:**
 
@@ -105,24 +104,13 @@ Crate has to be running for scheduled runs to happen.
 
 ## Choosing a model
 
-Set `CRATE_BACKEND` and friends in a `.env` file (copy `.env.example`), as environment variables, or in `docker-compose.yml`. Environment variables win over `.env`. Restart Crate after changing them.
+Pick the model under **Settings → Model**, and press **Test** to check it.
 
-**Claude Code (default without Docker).** Uses your Claude Code login. Optional:
-- `CRATE_CLAUDE_MODEL`: a model name for Claude Code's `--model` flag, e.g. `claude-haiku-5-5`. Choosing from a shortlist is a light job, so a small, fast model does fine.
-- `ANTHROPIC_API_KEY`: bill an Anthropic API key instead of a Claude subscription.
+- **OpenAI-compatible API** (the default in Docker): OpenRouter, OpenAI, Ollama, LM Studio or anything else that speaks the OpenAI chat API. Enter the API address (OpenRouter's, `https://openrouter.ai/api/v1`, if you leave it blank), your key, and a model. The model box lists what the provider offers. A run is a single request with no tool calls: with OpenRouter and `anthropic/claude-haiku-5.5` it costs well under a cent, and small local models handle it too.
+- **Claude Code** (the default without Docker): uses the `claude` command and its login on the server. Leave the model blank for Claude Code's default, or enter one like `claude-haiku-5-5`. To bill an Anthropic API key instead of a Claude subscription, set `ANTHROPIC_API_KEY` in Crate's environment.
+- **No model:** Crate takes the top of each slot itself, with short reasons like "Close to Rorcal and Cult of Luna (post-metal, sludge metal)".
 
-**Any OpenAI-compatible model (bring your own key; the default in Docker).** Set:
-
-```sh
-CRATE_BACKEND=openai
-CRATE_BASE_URL=https://openrouter.ai/api/v1   # or OpenAI, Ollama, LM Studio: see .env.example
-CRATE_API_KEY=your-key                        # local servers accept any value
-CRATE_MODEL=anthropic/claude-haiku-5.5         # any model slug from openrouter.ai/models
-```
-
-A run is a single request with no tool calls, so it's cheap, and small local models handle it.
-
-**No model.** `CRATE_BACKEND=none`. Crate takes the top of each slot itself, with short reasons like "Close to Rorcal and Cult of Luna (post-metal, sludge metal)".
+The key is saved in `settings.json` with your other accounts and never shown on the page again. `CRATE_BACKEND`, `CRATE_BASE_URL`, `CRATE_API_KEY`, `CRATE_MODEL` and `CRATE_CLAUDE_MODEL` (in the environment or a `.env` file, see `.env.example`) are used for anything left blank in Settings.
 
 ## Preview playlists
 

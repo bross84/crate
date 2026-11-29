@@ -84,7 +84,8 @@
   .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .7rem 1rem; }
   .field { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--muted); }
   .field .with-btn { display: flex; gap: .4rem; }
-  .field input {
+  .field[hidden] { display: none; }
+  .field input, .field select {
     flex: 1; min-width: 0; font: inherit; font-size: .95rem; color: var(--ink); padding: .4rem .55rem;
     background: var(--field); border: 1px solid var(--rule); border-radius: 2px;
   }
@@ -136,10 +137,33 @@
   </section>
 
   <section aria-labelledby="acctHead">
-    <h2 id="acctHead">Accounts</h2>
+    <h2 id="acctHead">Model and accounts</h2>
     <p class="hint">Saved on this server in <code>settings.json</code>.
-      Tokens and passwords are never shown again after saving; leave one blank to keep it.</p>
+      Keys, tokens and passwords are never shown again after saving; leave one blank to keep it.</p>
     <form id="acctForm" autocomplete="off">
+      <fieldset class="account" data-service="model">
+        <legend>Model</legend>
+        <p class="hint">Crate finds the candidate albums itself; the model chooses ten and writes why each one fits.
+          Any OpenAI-compatible API works: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a>
+          gives you most models with one key, and a small model like <code>anthropic/claude-haiku-5.5</code>
+          costs well under a cent a run.</p>
+        <div class="fields">
+          <label class="field">Provider
+            <select name="backend" id="modelBackend">
+              <option value="">Default</option>
+              <option value="openai">OpenAI-compatible API (OpenRouter, OpenAI, Ollama, …)</option>
+              <option value="claude">Claude Code on this server</option>
+              <option value="none">No model: Crate chooses on its own</option>
+            </select>
+          </label>
+          <label class="field" data-for="openai">API address <input name="base_url" type="url" spellcheck="false"></label>
+          <label class="field" data-for="openai">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
+          <label class="field" data-for="openai claude">Model <input name="model" list="modelList" spellcheck="false" autocapitalize="off"></label>
+          <datalist id="modelList"></datalist>
+        </div>
+        <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
+      </fieldset>
+
       <fieldset class="history">
         <legend>Start picks from my listening on</legend>
         <label class="check"><input type="radio" name="history" value="listenbrainz"> ListenBrainz</label>
@@ -290,7 +314,7 @@
   };
 
   // --- Accounts ---
-  const SECRETS = ["token", "password"];
+  const SECRETS = ["token", "password", "api_key"];
   const accountBoxes = () => [...document.querySelectorAll(".account")];
   let acctDirty = false;
 
@@ -298,9 +322,10 @@
     $("#scrobbleOn").checked = s.scrobble;
     $("#scrobbleKoito").checked = s.scrobble_koito;
     for (const r of document.querySelectorAll('input[name="history"]')) r.checked = r.value === s.history;
+    modelDefaults = s.model_defaults;
     for (const box of accountBoxes()) {
       const saved = s[box.dataset.service];
-      for (const input of box.querySelectorAll("input[name]")) {
+      for (const input of box.querySelectorAll("input[name], select[name]")) {
         const value = saved[input.name];
         if (value === undefined) continue;
         if (!SECRETS.includes(input.name)) { input.value = value; continue; }
@@ -319,8 +344,40 @@
         }
       }
     }
+    showModelFields();
     acctDirty = false;
   }
+
+  // --- Model: show the fields the chosen provider uses, and what a blank field falls back to ---
+  let modelDefaults = {};
+  const PROVIDER_NAMES = { openai: "OpenAI-compatible API", claude: "Claude Code", none: "no model" };
+  function showModelFields() {
+    const box = document.querySelector('[data-service="model"]'), d = modelDefaults;
+    const backend = $("#modelBackend").value || d.backend;
+    $("#modelBackend").options[0].textContent = `Default (${PROVIDER_NAMES[d.backend] || d.backend})`;
+    for (const label of box.querySelectorAll("[data-for]")) label.hidden = !label.dataset.for.split(" ").includes(backend);
+    box.querySelector('[name="base_url"]').placeholder = d.base_url || "";
+    const model = box.querySelector('[name="model"]');
+    model.placeholder = backend === "claude" ? (d.claude_model || "Claude Code's default") : (d.model || "e.g. anthropic/claude-haiku-5.5");
+    const key = box.querySelector('[name="api_key"]');
+    if (!key.dataset.clear && key.placeholder === "Not set" && d.api_key_set) key.placeholder = "Set in the environment";
+    if (backend === "claude" && !d.claude_installed) say(box.querySelector(".msg"), "Claude Code isn’t installed on this server.", true);
+  }
+  $("#modelBackend").addEventListener("change", showModelFields);
+
+  // Fill the model list from the provider (most OpenAI-compatible APIs list their models at /models).
+  let modelsFor = null;
+  async function loadModels() {
+    const box = document.querySelector('[data-service="model"]');
+    const base = box.querySelector('[name="base_url"]').value.trim();
+    if (modelsFor === base) return;
+    modelsFor = base;
+    try {
+      const ids = await api(`/api/models?${new URLSearchParams({ base_url: base })}`);
+      $("#modelList").replaceChildren(...ids.map((id) => Object.assign(document.createElement("option"), { value: id })));
+    } catch { modelsFor = null; }
+  }
+  document.querySelector('[data-service="model"] [name="model"]').addEventListener("focus", loadModels);
 
   function accountValues(only = null) {
     const body = {
@@ -330,7 +387,7 @@
     for (const box of accountBoxes()) {
       if (only && box.dataset.service !== only) continue;
       const fields = {};
-      for (const input of box.querySelectorAll("input[name]")) {
+      for (const input of box.querySelectorAll("input[name], select[name]")) {
         if (!SECRETS.includes(input.name)) fields[input.name] = input.value.trim();
         else if (input.value.trim()) fields[input.name] = input.value.trim();
         else if (input.dataset.clear) fields[input.name] = "";

@@ -8,7 +8,8 @@ On each run, discover.py builds a shortlist of real albums you don't own and hav
 suggested (close matches, deep cuts and wildcards), a model chooses ten and says why each one
 fits, and the run is saved to picks/YYYY-MM-DD_HHMM.md with a .json sidecar next to it.
 
-The model is picked with CRATE_BACKEND (environment or .env file):
+The model is set under Model on the settings page. CRATE_BACKEND, CRATE_BASE_URL, CRATE_API_KEY
+and CRATE_MODEL (environment or .env file) are the defaults for anything left blank there:
   claude (default)  Claude Code: `claude -p`, with no tools
   openai            any OpenAI-compatible model (OpenRouter, OpenAI, Ollama, LM Studio, ...)
   none              no model: Crate chooses from the shortlist on its own
@@ -72,15 +73,18 @@ def load_dotenv(path=BASE / ".env"):
 
 
 load_dotenv()
-BACKEND = os.environ.get("CRATE_BACKEND", "claude").strip().lower()
-CLAUDE_MODEL = os.environ.get("CRATE_CLAUDE_MODEL", "")  # optional, e.g. claude-sonnet-5-5
-BASE_URL = os.environ.get("CRATE_BASE_URL", "")          # e.g. https://openrouter.ai/api/v1
-API_KEY = os.environ.get("CRATE_API_KEY", "")
-MODEL = os.environ.get("CRATE_MODEL", "")
-if BACKEND not in ("claude", "openai", "none"):
-    raise SystemExit(f"CRATE_BACKEND must be 'claude', 'openai' or 'none', not {BACKEND!r}.")
-if BACKEND == "openai" and not MODEL:
-    raise SystemExit("CRATE_BACKEND=openai needs CRATE_MODEL (and usually CRATE_BASE_URL and CRATE_API_KEY).")
+# Defaults for the Model settings; what's saved on the settings page wins.
+BACKENDS = ("openai", "claude", "none")
+ENV_MODEL = {
+    "backend": os.environ.get("CRATE_BACKEND", "claude").strip().lower(),
+    "base_url": os.environ.get("CRATE_BASE_URL", ""),            # e.g. https://openrouter.ai/api/v1
+    "api_key": os.environ.get("CRATE_API_KEY", ""),
+    "model": os.environ.get("CRATE_MODEL", ""),
+    "claude_model": os.environ.get("CRATE_CLAUDE_MODEL", ""),     # optional, e.g. claude-sonnet-5-5
+}
+if ENV_MODEL["backend"] not in BACKENDS:
+    raise SystemExit(f"CRATE_BACKEND must be 'openai', 'claude' or 'none', not {ENV_MODEL['backend']!r}.")
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 HISTORY_RUNS = 12             # artists from this many recent runs aren't suggested again (albums never are)
 TIMEOUT_SECONDS = 15 * 60
@@ -141,13 +145,29 @@ def run_history():
     return suggested, recent_artists, recent_seeds
 
 
-def run_claude(prompt):
+def model_config(settings=None):
+    """The model to use: what's saved under Model in Settings, with the environment for anything blank."""
+    saved = (settings or read_settings())["model"]
+    backend = saved["backend"] or ENV_MODEL["backend"]
+    model = saved["model"] or (ENV_MODEL["claude_model"] if backend == "claude" else ENV_MODEL["model"])
+    return {"backend": backend, "model": model,
+            "base_url": (saved["base_url"] or ENV_MODEL["base_url"] or DEFAULT_BASE_URL).rstrip("/"),
+            "api_key": saved["api_key"] or ENV_MODEL["api_key"]}
+
+
+def run_model(prompt, cfg, timeout=TIMEOUT_SECONDS, max_tokens=None):
+    return (run_claude if cfg["backend"] == "claude" else run_openai)(prompt, cfg, timeout, max_tokens)
+
+
+def run_claude(prompt, cfg, timeout=TIMEOUT_SECONDS, max_tokens=None):
     # No tools and no MCP servers: everything the model needs is in the prompt.
+    if not shutil.which("claude"):
+        raise RuntimeError("Claude Code (the claude command) isn't installed here")
     cmd = ["claude", "-p", prompt, "--tools", "", "--strict-mcp-config"]
-    if CLAUDE_MODEL:
-        cmd += ["--model", CLAUDE_MODEL]
+    if cfg["model"]:
+        cmd += ["--model", cfg["model"]]
     try:
-        result = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        result = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise TimeoutError
     output = result.stdout.strip()
@@ -156,14 +176,23 @@ def run_claude(prompt):
     return output
 
 
-def run_openai(prompt):
-    url = (BASE_URL or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-    r = httpx.post(url, timeout=TIMEOUT_SECONDS,
+def run_openai(prompt, cfg, timeout=TIMEOUT_SECONDS, max_tokens=None):
+    if not cfg["model"]:
+        raise RuntimeError("no model is set (Settings → Model)")
+    url = cfg["base_url"] + "/chat/completions"
+    body = {"model": cfg["model"], "messages": [{"role": "user", "content": prompt}]}
+    if max_tokens:
+        body["max_tokens"] = max_tokens
+    r = httpx.post(url, timeout=timeout, json=body,
                    # X-Title names the app on OpenRouter's activity page; other providers ignore it
-                   headers={"Authorization": f"Bearer {API_KEY or 'none'}", "X-Title": "Crate"},
-                   json={"model": MODEL, "messages": [{"role": "user", "content": prompt}]})
+                   headers={"Authorization": f"Bearer {cfg['api_key'] or 'none'}", "X-Title": "Crate"})
     if r.status_code >= 400:
-        raise RuntimeError(f"{r.status_code} from {url}: {r.text[:300]}")
+        try:
+            detail = r.json().get("error") or r.text
+            detail = detail.get("message", detail) if isinstance(detail, dict) else detail
+        except ValueError:
+            detail = r.text
+        raise RuntimeError(f"{r.status_code} from {url}: {str(detail)[:300]}")
     choices = r.json().get("choices") or []
     output = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
     if not output:
@@ -185,10 +214,11 @@ def run_picks():
         shortlist = engine.build_shortlist(marks, suggested, recent_artists, recent_seeds)
         notes = shortlist.notes
         choices = None
-        if BACKEND != "none":
+        cfg = model_config(accounts)
+        if cfg["backend"] != "none":
             try:
                 prompt = discover.model_prompt(shortlist.picks, read_prompt(), marks)
-                choices = discover.parse_choices((run_openai if BACKEND == "openai" else run_claude)(prompt))
+                choices = discover.parse_choices(run_model(prompt, cfg))
             except Exception as exc:
                 notes = notes + [f"The model step failed ({str(exc)[:200]}), so Crate chose these on its own."]
         final = discover.choose(shortlist.picks, choices)
@@ -197,7 +227,8 @@ def run_picks():
         name = datetime.now().strftime("%Y-%m-%d_%H%M") + ".md"
         (PICKS / name).write_text(discover.render(final, shortlist.seeds, notes))
         (PICKS / name).with_suffix(".json").write_text(json.dumps({
-            "backend": BACKEND if choices else "none",
+            "backend": cfg["backend"] if choices else "none",
+            "model": cfg["model"] if choices else "",
             "seeds": [vars(s) for s in shortlist.seeds],
             "picks": final,
             "shortlist": shortlist.picks,
@@ -219,11 +250,12 @@ def run_picks():
 # service -> field -> the environment variable it had in an older .mcp.json (copied over on first start)
 ACCOUNT_FIELDS = {
     "listenbrainz": {"username": "LISTENBRAINZ_USERNAME", "token": "LISTENBRAINZ_TOKEN"},
+    "model": {"backend": None, "base_url": None, "api_key": None, "model": None},  # blank: the CRATE_* environment
     "koito": {"url": None, "token": None},  # a self-hosted scrobbler with a ListenBrainz-compatible API
     "navidrome": {"url": "NAVIDROME_URL", "username": "NAVIDROME_USERNAME", "password": "NAVIDROME_PASSWORD"},
     "discogs": {"token": None},  # album covers when Cover Art Archive has none
 }
-SECRET_FIELDS = {"token", "password"}  # never sent back to the page
+SECRET_FIELDS = {"token", "password", "api_key"}  # never sent back to the page
 HISTORY_SOURCES = ("listenbrainz", "koito")
 settings_lock = threading.Lock()
 
@@ -275,6 +307,10 @@ def public_settings():
     """Settings for the page: secrets only say whether they're set, plus their last 4 characters."""
     settings = read_settings()
     out = {key: settings[key] for key in ("scrobble", "scrobble_koito", "history")}
+    # What a blank Model field falls back to, for the page to show (never the key itself)
+    out["model_defaults"] = {"backend": ENV_MODEL["backend"], "base_url": ENV_MODEL["base_url"] or DEFAULT_BASE_URL,
+                             "model": ENV_MODEL["model"], "claude_model": ENV_MODEL["claude_model"],
+                             "api_key_set": bool(ENV_MODEL["api_key"]), "claude_installed": bool(shutil.which("claude"))}
     for service, fields in ACCOUNT_FIELDS.items():
         out[service] = {}
         for field in fields:
@@ -292,6 +328,7 @@ class SettingsIn(BaseModel):
     navidrome: dict[str, str | None] = {}
     discogs: dict[str, str | None] = {}
     koito: dict[str, str | None] = {}
+    model: dict[str, str | None] = {}
     scrobble: bool | None = None
     scrobble_koito: bool | None = None
     history: Literal["listenbrainz", "koito"] | None = None
@@ -312,6 +349,13 @@ def merged_settings(body: SettingsIn):
     for key in ("scrobble_koito", "history"):
         if getattr(body, key) is not None:
             settings[key] = getattr(body, key)
+    m = settings["model"]
+    if m["backend"] and m["backend"] not in BACKENDS:
+        raise HTTPException(400, "Choose a model provider from the list.")
+    if m["base_url"]:
+        m["base_url"] = m["base_url"].rstrip("/")
+        if not re.match(r"https?://", m["base_url"]):
+            raise HTTPException(400, "The API address needs to start with http:// or https://.")
     if settings["koito"]["url"]:
         settings["koito"]["url"] = koito_base(settings["koito"]["url"])
         if not re.match(r"https?://", settings["koito"]["url"]):
@@ -361,6 +405,8 @@ def check_account(service, a):
             r.raise_for_status()
             return (f"Found {a['username']}. Without a token, Crate can't scrobble "
                     "and picks preview songs less well.")
+        if service == "model":
+            raise RuntimeError("tested in test_account")
         if service == "koito":
             if not (a["url"] and a["token"]):
                 raise ValueError("Enter the Koito address and an API key (Koito: Settings → API keys).")
@@ -397,12 +443,43 @@ def check_account(service, a):
     raise HTTPException(404, "No such account.")
 
 
+def check_model(cfg):
+    """Ask the model for a one-word reply, so a wrong key, address or model name shows up here."""
+    if cfg["backend"] == "none":
+        return "No model: Crate chooses from the shortlist on its own."
+    if cfg["backend"] == "openai" and not cfg["model"]:
+        raise ValueError("Choose a model.")
+    try:
+        reply = run_model("Reply with the single word OK.", cfg, timeout=60, max_tokens=5)
+    except (RuntimeError, TimeoutError) as exc:
+        raise ValueError(f"That didn't work: {str(exc)[:300]}")
+    name = cfg["model"] or "Claude Code's default model"
+    return f"{name} answered: “{reply.strip()[:40]}”."
+
+
+@app.get("/api/models")
+def list_models(base_url: str = ""):
+    """Model names the provider offers, for the picker. OpenAI-compatible APIs list them at /models."""
+    url = (base_url or model_config()["base_url"]).rstrip("/")
+    if not re.match(r"https?://", url):
+        raise HTTPException(400, "Bad address.")
+    key = model_config()["api_key"]
+    try:
+        r = httpx.get(f"{url}/models", timeout=20, headers={"Authorization": f"Bearer {key}"} if key else {})
+        r.raise_for_status()
+        return sorted({m["id"] for m in r.json().get("data", []) if isinstance(m, dict) and m.get("id")})
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return []
+
+
 @app.post("/api/settings/test/{service}")
 def test_account(service: str, body: SettingsIn):
     """Try the details on the page (unsaved ones too) without saving them."""
     if service not in ACCOUNT_FIELDS:
         raise HTTPException(404, "No such account.")
     try:
+        if service == "model":
+            return {"ok": True, "message": check_model(model_config(merged_settings(body)))}
         return {"ok": True, "message": check_account(service, merged_settings(body)[service])}
     except ValueError as exc:
         return {"ok": False, "message": str(exc)}
