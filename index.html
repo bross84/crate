@@ -88,6 +88,7 @@
   .md td.listen > * { display: block; width: 100%; min-width: 6.5rem; text-align: left; padding: .3rem 0; }
   .md td.listen > :first-child { padding-top: 0; }
   .md td.listen > * + * { border-top: 1px solid var(--rule); }
+  .md td.listen > [hidden] { display: none; }
   .md td.mark { width: 1%; white-space: nowrap; padding-top: .45rem; }
   .md td.mark button {
     background: none; color: var(--muted); border: 1px solid var(--rule); border-radius: 2px;
@@ -475,10 +476,11 @@
         const q = `${cells[ai].textContent.trim()} ${cells[bi].textContent.trim()}`;
         const link = (href, text) => Object.assign(document.createElement("a"), { href, textContent: text });
         // Built here rather than trusting the model's link, so every row searches albums only.
+        const yt = link("https://www.youtube.com/results?" + new URLSearchParams({ search_query: q }), "YouTube");
+        yt.classList.add("yt");
+        yt.hidden = downloadsOn;  // shown by syncYouTube once it's clear there's no preview to play
         cell.replaceChildren(
-          link("https://bandcamp.com/search?" + new URLSearchParams({ q, item_type: "a" }), "Bandcamp"),
-          link("https://www.youtube.com/results?" + new URLSearchParams({ search_query: q }), "YouTube"),
-        );
+          link("https://bandcamp.com/search?" + new URLSearchParams({ q, item_type: "a" }), "Bandcamp"), yt);
       });
       addMarkButtons(table, ai, bi);
     });
@@ -795,6 +797,7 @@
 
   // --- Preview playlist: a couple of songs per pick, downloaded by the server after each run ---
   let playlist = null;      // the playlist for the list being shown
+  let downloadsOn = true;   // Settings → Preview playlists: download preview songs
   let playlistTimer = null;
   let queue = null;         // what the player is playing: { name, tracks, i }
   const audio = $("#audio");
@@ -828,9 +831,10 @@
     $("#plProgress span").style.width = p.total ? `${(100 * p.done) / p.total}%` : "0";
     $("#playAllBtn").hidden = !n;
     $("#playAllBtn").textContent = `▶ Play all${building ? " so far" : ""}`;
-    $("#makePlaylistBtn").hidden = building;
+    $("#makePlaylistBtn").hidden = building || !downloadsOn;
     $("#makePlaylistBtn").textContent = pl.state === "done" ? "Remake playlist" : "Make playlist";
-    $("#playlistBox").hidden = false;
+    // Downloads off: no box for a list without previews; lists made earlier keep theirs
+    $("#playlistBox").hidden = !downloadsOn && !n && !building;
   }
 
   // The playlist's songs grouped by album, each playable on its own.
@@ -896,6 +900,16 @@
   }
 
   // A "▶ Play" link in each row's Listen cell, for albums that have previews.
+  // With downloads on, ▶ Play covers previewing, so the YouTube search link only shows on rows
+  // without previews (none found, or a list with no playlist). With downloads off it always shows.
+  function syncYouTube() {
+    const building = playlist?.state === "building";
+    $("#picks").querySelectorAll("tbody tr").forEach((tr) => {
+      const yt = tr.querySelector("td.listen a.yt");
+      if (yt) yt.hidden = downloadsOn && (building || !!tr.querySelector("td.listen .play"));
+    });
+  }
+
   function addPlayLinks() {
     $("#picks").querySelectorAll("tbody tr").forEach((tr) => {
       const key = tr.dataset.key, cell = tr.querySelector("td.listen");
@@ -907,6 +921,7 @@
       b.onclick = () => startQueue(playlist.name, playlist.tracks, i, key);
       cell.append(b);
     });
+    syncYouTube();
   }
 
   // Albums marked Got or Pass are skipped as the queue moves on, including ones marked mid-listen.
@@ -1058,6 +1073,10 @@
 
   async function checkState() {
     const st = await api("/api/state");
+    if (st.previews !== downloadsOn) {
+      downloadsOn = st.previews;
+      if (playlist) { renderPreviewBar(); syncYouTube(); }
+    }
     const btn = $("#runBtn");
     if (st.running) {
       btn.disabled = true;
@@ -1105,6 +1124,7 @@
     try {
       loadNextRun().catch(() => {});
       marks = await api("/api/marks");
+      downloadsOn = (await api("/api/state")).previews;
       updateWishlistCount();
       await loadHistory(false);
       await checkState();

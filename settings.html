@@ -146,6 +146,17 @@
     </form>
   </section>
 
+  <section aria-labelledby="previewHead">
+    <h2 id="previewHead">Preview playlists</h2>
+    <p class="hint">After each run, Crate can download a couple of songs per pick from YouTube (with yt-dlp) for the
+      player on the picks page, about 3–5 MB a song. Turned off, each pick gets a YouTube search link instead.
+      Playlists already made are kept.</p>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="previewsOn"> Download preview songs after each run</label>
+      <span class="msg" id="previewsMsg" role="status"></span>
+    </div>
+  </section>
+
   <section aria-labelledby="acctHead">
     <h2 id="acctHead">Model and accounts</h2>
     <p class="hint">Saved on this server in <code>settings.json</code>.
@@ -370,6 +381,7 @@
   function showAccounts(s) {
     $("#scrobbleOn").checked = s.scrobble;
     $("#scrobbleKoito").checked = s.scrobble_koito;
+    $("#previewsOn").checked = s.previews;
     for (const r of document.querySelectorAll('input[name="history"]')) r.checked = r.value === s.history;
     modelDefaults = s.model_defaults;
     for (const box of accountBoxes()) {
@@ -496,6 +508,21 @@
     } catch (err) { say($("#acctMsg"), err.message, true); }
   };
   window.addEventListener("beforeunload", (e) => { if (acctDirty) e.preventDefault(); });
+
+  // --- Preview playlists: saved as soon as it's ticked ---
+  $("#previewsOn").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    try {
+      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ previews: on }) });
+      say($("#previewsMsg"), on ? "Saved. Previews download after each run." : "Saved. Picks get YouTube links instead.");
+      $("#previewsMsg").classList.add("ok");
+    } catch (err) {
+      e.target.checked = !on;
+      $("#previewsMsg").classList.remove("ok");
+      say($("#previewsMsg"), err.message, true);
+    }
+  });
 
   // --- Dry run ---
   const KIND_LABELS = { close: "Close match", deep: "Deep cut", lesser: "Overlooked album", wildcard: "Wildcard" };

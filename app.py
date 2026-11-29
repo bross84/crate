@@ -250,11 +250,14 @@ def run_picks():
     except Exception as exc:
         state["error"] = f"Run failed: {str(exc)[-1500:]}"
     finally:
-        if name and not state["playlist"]:  # mark it before the page sees the run finish
+        downloads = bool(name) and read_settings()["previews"]
+        if downloads and not state["playlist"]:  # mark it before the page sees the run finish
             state["playlist"] = {"name": name, "done": 0, "total": 0}
         state["running"] = False
-    if name:
+    if downloads:
         build_playlist(name)  # the picks show right away; the playlist fills in behind them
+    elif name:
+        fetch_covers(name)
 
 
 # --- Dry run: the whole pick process, shown on the settings page; nothing saved or downloaded ---
@@ -354,6 +357,7 @@ def read_settings():
                 for service, fields in ACCOUNT_FIELDS.items()}
     settings["scrobble"] = saved.get("scrobble", True) is not False  # to ListenBrainz
     settings["scrobble_koito"] = saved.get("scrobble_koito", True) is not False
+    settings["previews"] = saved.get("previews", True) is not False  # download preview songs with yt-dlp
     # Where picks start from: "listenbrainz", or "koito". Koito when it's the only one set up.
     history = saved.get("history")
     if history not in HISTORY_SOURCES:
@@ -372,7 +376,7 @@ def write_settings(settings):
 def public_settings():
     """Settings for the page: secrets only say whether they're set, plus their last 4 characters."""
     settings = read_settings()
-    out = {key: settings[key] for key in ("scrobble", "scrobble_koito", "history")}
+    out = {key: settings[key] for key in ("scrobble", "scrobble_koito", "history", "previews")}
     # What a blank Model field falls back to, for the page to show (never the key itself)
     out["model_defaults"] = {"backend": ENV_MODEL["backend"], "base_url": ENV_MODEL["base_url"] or DEFAULT_BASE_URL,
                              "model": ENV_MODEL["model"], "claude_model": ENV_MODEL["claude_model"],
@@ -397,6 +401,7 @@ class SettingsIn(BaseModel):
     model: dict[str, str | None] = {}
     scrobble: bool | None = None
     scrobble_koito: bool | None = None
+    previews: bool | None = None
     history: Literal["listenbrainz", "koito"] | None = None
 
 
@@ -412,7 +417,7 @@ def merged_settings(body: SettingsIn):
             raise HTTPException(400, "The Navidrome address needs to start with http:// or https://.")
     if body.scrobble is not None:
         settings["scrobble"] = body.scrobble
-    for key in ("scrobble_koito", "history"):
+    for key in ("scrobble_koito", "history", "previews"):
         if getattr(body, key) is not None:
             settings[key] = getattr(body, key)
     m = settings["model"]
@@ -727,9 +732,7 @@ def build_playlist(name):
             path.read_text(), folder, listenbrainz_token(), skip=skip,
             progress=lambda done, total: state.update(playlist={"name": name, "done": done, "total": total}),
         )
-        for artist, album in previews.parse_picks(path.read_text()):  # covers for the table, ready before it's opened
-            with contextlib.suppress(Exception):
-                album_art(artist, album)
+        fetch_covers(name)
     except Exception as exc:
         (preview_dir(name)).mkdir(parents=True, exist_ok=True)
         (preview_dir(name) / "playlist.json").write_text(json.dumps(
@@ -738,6 +741,16 @@ def build_playlist(name):
         state["playlist"] = None
         playlist_lock.release()
     return True
+
+
+def fetch_covers(name):
+    """Covers for a run's table, ready before it's opened."""
+    import previews
+
+    path, _ = find_pick(name)
+    for artist, album in previews.parse_picks(path.read_text()):
+        with contextlib.suppress(Exception):
+            album_art(artist, album)
 
 
 def remove_playlist(name):
@@ -768,7 +781,7 @@ def icon(file: str = "apple-touch-icon.png"):
 
 @app.get("/api/state")
 def get_state():
-    return state
+    return {**state, "previews": read_settings()["previews"]}
 
 
 def try_start_run():
@@ -984,6 +997,8 @@ def get_playlist(name: str):
 @app.post("/api/picks/{name}/playlist", status_code=202)
 def make_playlist(name: str):
     find_pick(name)
+    if not read_settings()["previews"]:
+        raise HTTPException(409, "Preview downloads are turned off in Settings.")
     if state["playlist"] or playlist_lock.locked():
         raise HTTPException(409, "Another playlist is being made. Try again when it's done.")
     state["playlist"] = {"name": name, "done": 0, "total": 0}

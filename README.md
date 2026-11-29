@@ -4,7 +4,7 @@ A small self-hosted web page that suggests albums you probably haven't heard, ba
 
 ![Crate showing a table of sample album picks, with Boris marked Got (green), Low loved and Khruangbin passed (grey). Slint is highlighted in blue while its preview plays. The side column has search and the preview playlist with album covers, and the player bar along the bottom is playing Slint's Breadcrumb Trail](docs/screenshot-playlist.png)
 
-Press **Dig up new picks** and Crate starts from a rotating handful of artists in your listening history on [ListenBrainz](https://listenbrainz.org/) or [Koito](https://koito.io), finds their neighbours, skips anything in your [Navidrome](https://www.navidrome.org/) library or suggested before, and builds a shortlist of real albums. An AI model (any OpenAI-compatible API, such as [OpenRouter](https://openrouter.ai), with your own key, or [Claude Code](https://claude.com/claude-code) on your server) chooses 10 from the shortlist and says why each one fits. You can also run Crate with no model at all. Each pick has Bandcamp and YouTube search links so you can preview it.
+Press **Dig up new picks** and Crate starts from a rotating handful of artists in your listening history on [ListenBrainz](https://listenbrainz.org/) or [Koito](https://koito.io), finds their neighbours, skips anything in your [Navidrome](https://www.navidrome.org/) library or suggested before, and builds a shortlist of real albums. An AI model (any OpenAI-compatible API, such as [OpenRouter](https://openrouter.ai), with your own key, or [Claude Code](https://claude.com/claude-code) on your server) chooses 10 from the shortlist and says why each one fits. You can also run Crate with no model at all. Each pick has a Bandcamp search link, and a preview playlist or a YouTube search link so you can hear it.
 
 Every list mixes three kinds of pick:
 
@@ -25,7 +25,7 @@ Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to se
 
 Your marks are fed back into every future run. Loved albums count most, Got and Want albums count as liked, and passed albums are a mild "less of this" hint. An album is never suggested twice, and artists from the last 12 runs are left out too.
 
-Each list also gets a **preview playlist**: after a run, Crate downloads the 2 most popular songs from each album and plays them in a player at the bottom of the page. Press **▶ Play all** under **Playlist** in the sidebar for all of them, **▶ Play** on a row for one album, or a song in the playlist to start there, and mark albums as you listen. Albums you've marked Got or Pass are skipped. The player works with your computer's media keys and media controls. See [Preview playlists](#preview-playlists).
+Each list also gets a **preview playlist**: after a run, Crate downloads the 2 most popular songs from each album and plays them in a player at the bottom of the page. Press **▶ Play all** under **Playlist** in the sidebar for all of them, **▶ Play** on a row for one album, or a song in the playlist to start there, and mark albums as you listen. Albums you've marked Got or Pass are skipped. The player works with your computer's media keys and media controls. Downloads can be turned off under **Settings → Preview playlists**; each pick then gets a YouTube search link instead. See [Preview playlists](#preview-playlists).
 
 On a phone, the playlist comes first and the picks turn into cards. On an iPhone, Safari's **Share → Add to Home Screen** gives Crate its own icon.
 
@@ -120,6 +120,8 @@ After each run, Crate makes a playlist of a couple of songs per pick, so you can
 1. The songs are each album's most-played on ListenBrainz (this needs your ListenBrainz token). When ListenBrainz knows too little about an album, Crate takes its tracklist from MusicBrainz and ranks the songs by YouTube views.
 2. yt-dlp finds each song on YouTube, skipping live versions, covers and videos whose length doesn't match the album version, and downloads only the audio (Opus or AAC, about 130 kbps). ffmpeg isn't needed.
 3. The audio and a `playlist.json` go in `previews/<run>/`. Nothing is added to Navidrome.
+
+To turn downloads off, untick **Download preview songs after each run** under **Settings → Preview playlists**. Runs then skip yt-dlp entirely, each pick gets a YouTube search link in place of **▶ Play**, and playlists already made are kept. With downloads on, the YouTube link only shows for albums no previews were found for.
 
 A playlist takes a few minutes to build, and the page shows songs as they arrive. Archiving or deleting a list deletes its previews. **Make playlist** above a list builds one again. Previews take about 3–5 MB a song.
 
