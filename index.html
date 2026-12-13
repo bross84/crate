@@ -89,6 +89,8 @@
   .md td.listen > :first-child { padding-top: 0; }
   .md td.listen > * + * { border-top: 1px solid var(--rule); }
   .md td.listen > [hidden] { display: none; }
+  .md td.listen .slskd-message { color: var(--muted); font-size: .8rem; white-space: normal; }
+  .md td.listen .slskd-message.error { color: var(--accent); }
   .md td.mark { width: 1%; white-space: nowrap; padding-top: .45rem; }
   .md td.mark button {
     background: none; color: var(--muted); border: 1px solid var(--rule); border-radius: 2px;
@@ -474,7 +476,9 @@
         if (!cells[ai] || !cells[bi]) return;
         const cell = cells[li] || tr.appendChild(document.createElement("td"));
         cell.classList.add("listen");
-        const q = `${cells[ai].textContent.trim()} ${cells[bi].textContent.trim()}`;
+        // Capture these before addMarkButtons prepends its own columns to the row.
+        const artist = cells[ai].textContent.trim(), album = cells[bi].textContent.trim();
+        const q = `${artist} ${album}`;
         const link = (href, text) => Object.assign(document.createElement("a"), { href, textContent: text });
         // Built here rather than trusting the model's link, so every row searches albums only.
         const yt = link("https://www.youtube.com/results?" + new URLSearchParams({ search_query: q }), "YouTube");
@@ -484,27 +488,30 @@
         cell.replaceChildren(bandcamp, yt);
         if (slskdEnabled) {
           const search = Object.assign(document.createElement("button"), { className: "link", textContent: "Search slskd" });
+          const message = Object.assign(document.createElement("span"), { className: "slskd-message" });
+          message.setAttribute("role", "status");
           search.type = "button";
           search.title = `Search slskd for ${q}`;
           search.onclick = async () => {
             search.disabled = true;
-            const label = search.textContent;
             search.textContent = "Searching…";
+            message.textContent = "";
+            message.classList.remove("error");
             try {
               const result = await api("/api/slskd/search", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ artist: cells[ai].textContent.trim(), album: cells[bi].textContent.trim() }),
+                body: JSON.stringify({ artist, album }),
               });
-              search.textContent = "Search started";
-              setTimeout(() => { search.textContent = label; search.disabled = false; }, 4000);
-              setStatus(result.message);
+              message.textContent = result.message;
             } catch (e) {
-              search.textContent = label;
+              message.textContent = e.message;
+              message.classList.add("error");
+            } finally {
+              search.textContent = "Search slskd";
               search.disabled = false;
-              setStatus(e.message, true);
             }
           };
-          cell.append(search);
+          cell.append(search, message);
         }
       });
       addMarkButtons(table, ai, bi);
