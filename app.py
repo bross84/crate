@@ -322,6 +322,7 @@ ACCOUNT_FIELDS = {
     "model": {"backend": None, "base_url": None, "api_key": None, "model": None},  # blank: the CRATE_* environment
     "koito": {"url": None, "token": None},  # a self-hosted scrobbler with a ListenBrainz-compatible API
     "navidrome": {"url": "NAVIDROME_URL", "username": "NAVIDROME_USERNAME", "password": "NAVIDROME_PASSWORD"},
+    "slskd": {"url": None, "api_key": None},  # optional Soulseek search for a pick
     "discogs": {"token": None},  # album covers when Cover Art Archive has none
 }
 SECRET_FIELDS = {"token", "password", "api_key"}  # never sent back to the page
@@ -396,6 +397,7 @@ class SettingsIn(BaseModel):
     # {service: {field: value}}. A secret left out or null keeps the saved one; "" removes it.
     listenbrainz: dict[str, str | None] = {}
     navidrome: dict[str, str | None] = {}
+    slskd: dict[str, str | None] = {}
     discogs: dict[str, str | None] = {}
     koito: dict[str, str | None] = {}
     model: dict[str, str | None] = {}
@@ -415,6 +417,10 @@ def merged_settings(body: SettingsIn):
         settings["navidrome"]["url"] = settings["navidrome"]["url"].rstrip("/")
         if not re.match(r"https?://", settings["navidrome"]["url"]):
             raise HTTPException(400, "The Navidrome address needs to start with http:// or https://.")
+    if settings["slskd"]["url"]:
+        settings["slskd"]["url"] = settings["slskd"]["url"].rstrip("/")
+        if not re.match(r"https?://", settings["slskd"]["url"]):
+            raise HTTPException(400, "The slskd address needs to start with http:// or https://.")
     if body.scrobble is not None:
         settings["scrobble"] = body.scrobble
     for key in ("scrobble_koito", "history", "previews"):
@@ -503,6 +509,14 @@ def check_account(service, a):
             if reply.get("status") != "ok":
                 raise ValueError(f"Navidrome says: {reply.get('error', {}).get('message', 'login failed')}")
             return f"Connected to Navidrome {reply.get('serverVersion', '')}".strip() + "."
+        if service == "slskd":
+            if not (a["url"] and a["api_key"]):
+                raise ValueError("Enter the slskd address and an API key.")
+            r = http.get(f"{a['url']}/api/v0/session", headers={"X-API-Key": a["api_key"]})
+            if r.status_code in (401, 403):
+                raise ValueError("slskd rejected that API key. Use a read/write key to start searches.")
+            r.raise_for_status()
+            return "Connected to slskd."
         if service == "discogs":
             if not a["token"]:
                 raise ValueError("Enter a Discogs personal access token.")
@@ -568,6 +582,45 @@ def test_account(service: str, body: SettingsIn):
         return {"ok": False, "message": "No answer after 20 seconds. The service may be down; try again later."}
     except (httpx.HTTPError, json.JSONDecodeError) as exc:
         return {"ok": False, "message": f"Couldn't check: {str(exc)[:200] or type(exc).__name__}"}
+
+
+class SlskdSearchIn(BaseModel):
+    artist: str
+    album: str
+
+
+@app.post("/api/slskd/search")
+def slskd_search(body: SlskdSearchIn):
+    """Start a Soulseek search for a pick on the configured slskd instance."""
+    artist, album = body.artist.strip(), body.album.strip()
+    if not artist or not album or len(artist) > 300 or len(album) > 300:
+        raise HTTPException(400, "Enter a valid artist and album.")
+    cfg = read_settings()["slskd"]
+    if not (cfg["url"] and cfg["api_key"]):
+        raise HTTPException(409, "Set up slskd under Settings → Accounts first.")
+    try:
+        r = httpx.post(f"{cfg['url'].rstrip('/')}/api/v0/searches",
+                       headers={"X-API-Key": cfg["api_key"]},
+                       json={"searchText": f"{artist} {album}", "fileLimit": 10000,
+                             "filterResponses": True, "responseLimit": 100,
+                             "searchTimeout": 30000, "minimumResponseFileCount": 1},
+                       timeout=20)
+        if r.status_code in (401, 403):
+            raise HTTPException(502, "slskd rejected the API key. Check that it has read/write access.")
+        r.raise_for_status()
+        result = r.json() if r.content else {}
+        return {"ok": True, "message": f"Searching slskd for {artist} — {album}.",
+                "id": result.get("id")}
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, f"Couldn't start the slskd search: {str(exc)[:250] or type(exc).__name__}")
+
+
+@app.get("/api/integrations")
+def get_integrations():
+    slskd = read_settings()["slskd"]
+    return {"slskd": bool(slskd["url"] and slskd["api_key"])}
 
 
 # --- Scrobbling: the player reports a song when it starts and once you've heard half of it ---

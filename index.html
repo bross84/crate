@@ -420,6 +420,7 @@
   let searchIndex = null;                    // parsed rows of every run, loaded on first search
   let searching = false;                     // showing search results or the wishlist instead of a run
   let wishlistOpen = false;
+  let slskdEnabled = false;
 
   async function api(path, opts = {}) {
     const r = await fetch(path, opts);
@@ -479,8 +480,32 @@
         const yt = link("https://www.youtube.com/results?" + new URLSearchParams({ search_query: q }), "YouTube");
         yt.classList.add("yt");
         yt.hidden = downloadsOn;  // shown by syncYouTube once it's clear there's no preview to play
-        cell.replaceChildren(
-          link("https://bandcamp.com/search?" + new URLSearchParams({ q, item_type: "a" }), "Bandcamp"), yt);
+        const bandcamp = link("https://bandcamp.com/search?" + new URLSearchParams({ q, item_type: "a" }), "Bandcamp");
+        cell.replaceChildren(bandcamp, yt);
+        if (slskdEnabled) {
+          const search = Object.assign(document.createElement("button"), { className: "link", textContent: "Search slskd" });
+          search.type = "button";
+          search.title = `Search slskd for ${q}`;
+          search.onclick = async () => {
+            search.disabled = true;
+            const label = search.textContent;
+            search.textContent = "Searching…";
+            try {
+              const result = await api("/api/slskd/search", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ artist: cells[ai].textContent.trim(), album: cells[bi].textContent.trim() }),
+              });
+              search.textContent = "Search started";
+              setTimeout(() => { search.textContent = label; search.disabled = false; }, 4000);
+              setStatus(result.message);
+            } catch (e) {
+              search.textContent = label;
+              search.disabled = false;
+              setStatus(e.message, true);
+            }
+          };
+          cell.append(search);
+        }
       });
       addMarkButtons(table, ai, bi);
     });
@@ -1125,6 +1150,7 @@
       loadNextRun().catch(() => {});
       marks = await api("/api/marks");
       downloadsOn = (await api("/api/state")).previews;
+      slskdEnabled = (await api("/api/integrations")).slskd;
       updateWishlistCount();
       await loadHistory(false);
       await checkState();

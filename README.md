@@ -21,7 +21,7 @@ Then mark each pick:
 - **Want**: you'd like to pick it up later. The row turns amber and the album goes on your wishlist.
 - **Pass**: you previewed it and it's not for you. The row turns grey.
 
-Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist.
+Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist. If you connect [slskd](https://github.com/slskd/slskd) under Settings, each album also gets **Search slskd**, which starts an album search in your Soulseek client.
 
 Your marks are fed back into every future run. Loved albums count most, Got and Want albums count as liked, and passed albums are a mild "less of this" hint. An album is never suggested twice, and artists from the last 12 runs are left out too.
 
@@ -65,6 +65,7 @@ The numbers are at the top of `discover.py`.
   - A free [ListenBrainz](https://listenbrainz.org/) account, with its token (on your [ListenBrainz settings page](https://listenbrainz.org/settings/)). Navidrome can scrobble to ListenBrainz (turn it on under Personal in its web UI), and ListenBrainz can [import your Last.fm history](https://listenbrainz.org/settings/import/). New accounts and fresh imports can take a day or so before stats appear.
   - A self-hosted [Koito](https://koito.io) server and an API key from it (Koito: Settings → API Keys). Koito can import from Last.fm, ListenBrainz, Maloja and Spotify. Adding a token from a free ListenBrainz account too is worth it: without one, Crate can't rank an artist's albums by popularity, so it takes them from MusicBrainz instead, which is slower.
 - Optional: a Navidrome server, so Crate skips albums you own
+- Optional: [slskd](https://github.com/slskd/slskd), to start Soulseek searches for picks from Crate
 - Optional, for the model step: an API key for any OpenAI-compatible provider (e.g. [OpenRouter](https://openrouter.ai/keys)), a local model server, or [Claude Code](https://claude.com/claude-code)
 
 ## Setup
@@ -100,6 +101,8 @@ Open <http://localhost:8095> and go to **Settings** (under the button):
 3. Optionally, press **Start dry run** at the bottom to see what a run would pick, without saving anything.
 
 Album covers in the picks and the playlist come from the Cover Art Archive (MusicBrainz). When it has none, Crate tries Discogs if you've saved a personal access token, which you can generate on your [Discogs developer settings](https://www.discogs.com/settings/developers) page. Crate downloads each cover once and keeps it in `art/`.
+
+To use slskd, add its web address and a read/write API key under **Settings → Model and accounts → slskd**, press **Test**, then **Save accounts**. Choose **Search slskd** on a pick to start a search for its artist and album; review results and choose files in slskd. Searches are only started when you press that button.
 
 Crate has to be running for scheduled runs to happen.
 

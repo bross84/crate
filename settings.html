@@ -249,6 +249,17 @@
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
       </fieldset>
 
+      <fieldset class="account" data-service="slskd">
+        <legend>slskd <small>optional</small></legend>
+        <p class="hint">Search Soulseek for a pick from Crate. This starts a search in slskd; choose and download files there.
+          Use an API key with read/write access. Leave the address blank to skip it.</p>
+        <div class="fields">
+          <label class="field">Address <input name="url" type="url" placeholder="http://192.168.1.10:5030" spellcheck="false"></label>
+          <label class="field">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
+        </div>
+        <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
+      </fieldset>
+
       <fieldset class="account" data-service="discogs">
         <legend>Discogs <small>optional</small></legend>
         <p class="hint">Album covers, when Cover Art Archive doesn’t have one. Generate a personal access token on your
