@@ -487,33 +487,11 @@
         const bandcamp = link("https://bandcamp.com/search?" + new URLSearchParams({ q, item_type: "a" }), "Bandcamp");
         cell.replaceChildren(bandcamp, yt);
         if (slskdEnabled) {
-          const search = Object.assign(document.createElement("button"), { className: "link", textContent: "Search slskd" });
           const message = Object.assign(document.createElement("span"), { className: "slskd-message" });
           message.setAttribute("role", "status");
-          search.type = "button";
-          search.title = `Search slskd for ${q}`;
-          search.onclick = async () => {
-            search.disabled = true;
-            search.textContent = "Searching…";
-            message.textContent = "";
-            message.classList.remove("error");
-            try {
-              const result = await api("/api/slskd/search", {
-                method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ artist, album }),
-              });
-              message.textContent = result.message;
-            } catch (e) {
-              message.textContent = e.message;
-              message.classList.add("error");
-            } finally {
-              search.textContent = "Search slskd";
-              search.disabled = false;
-            }
-          };
           const downloadAlbum = Object.assign(document.createElement("button"), { className: "link", textContent: "Download album" });
           downloadAlbum.type = "button";
-          downloadAlbum.title = `Queue the full album ${artist} — ${album} in slskd`;
+          downloadAlbum.title = `Search for and queue the full album ${artist} — ${album} in slskd`;
           downloadAlbum.onclick = async () => {
             downloadAlbum.disabled = true;
             downloadAlbum.textContent = "Finding album…";
@@ -533,7 +511,7 @@
               downloadAlbum.disabled = false;
             }
           };
-          cell.append(search, downloadAlbum, message);
+          cell.append(downloadAlbum, message);
         }
       });
       addMarkButtons(table, ai, bi);

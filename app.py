@@ -619,34 +619,6 @@ class SlskdSearchIn(BaseModel):
     album: str
 
 
-@app.post("/api/slskd/search")
-def slskd_search(body: SlskdSearchIn):
-    """Start a Soulseek search for a pick on the configured slskd instance."""
-    artist, album = body.artist.strip(), body.album.strip()
-    if not artist or not album or len(artist) > 300 or len(album) > 300:
-        raise HTTPException(400, "Enter a valid artist and album.")
-    cfg = read_settings()["slskd"]
-    if not (cfg["url"] and cfg["api_key"]):
-        raise HTTPException(409, "Set up slskd under Settings → Accounts first.")
-    try:
-        r = httpx.post(f"{cfg['url'].rstrip('/')}/api/v0/searches",
-                       headers={"X-API-Key": cfg["api_key"]},
-                       json={"searchText": f"{artist} {album}", "fileLimit": 10000,
-                             "filterResponses": True, "responseLimit": 100,
-                             "searchTimeout": 15000, "minimumResponseFileCount": 1},
-                       timeout=20)
-        if r.status_code in (401, 403):
-            raise HTTPException(502, "slskd rejected the API key. Check that it has read/write access.")
-        r.raise_for_status()
-        result = r.json() if r.content else {}
-        return {"ok": True, "message": f"Searching slskd for {artist} — {album}.",
-                "id": result.get("id")}
-    except HTTPException:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, f"Couldn't start the slskd search: {str(exc)[:250] or type(exc).__name__}")
-
-
 @app.post("/api/slskd/download-album")
 def slskd_download_album(body: SlskdSearchIn):
     """Queue the best matching full album into slskd's separate destination."""
