@@ -154,6 +154,7 @@
       <a href="#prompt">Prompt</a>
       <a href="#schedule">Schedule</a>
       <a href="#playback">Preview playlists</a>
+      <a href="#quality">Quality</a>
       <a href="#connections">Connections</a>
       <a href="#dry-run">Dry run</a>
     </nav>
@@ -198,6 +199,25 @@
       <select id="previewSource"><option value="youtube">YouTube (yt-dlp)</option><option value="slskd">slskd</option></select>
     </label>
     <p class="hint">slskd previews download only the individual tracks Crate selected for each playlist. The completed files are moved into Crate’s temporary preview folder.</p>
+  </section>
+
+  <section id="quality" aria-labelledby="qualityHead">
+    <h2 id="qualityHead">Download quality</h2>
+    <p class="hint">Choose how much space playlist previews and full album downloads use when slskd is the active download client.</p>
+    <form id="qualityForm">
+      <div class="fields">
+        <label class="field">Playlist track quality
+          <select id="previewQuality"><option value="lossy_320">Lossy, up to 320 kbps</option><option value="best">Best available, including FLAC</option></select>
+        </label>
+        <label class="field">Full album quality
+          <select id="albumQuality"><option value="best">Best available, including FLAC</option><option value="lossy_320">Lossy, up to 320 kbps</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <button class="ghost" type="submit">Save quality</button>
+        <span class="msg" id="qualityMsg" role="status"></span>
+      </div>
+    </form>
   </section>
 
   <section id="connections" aria-labelledby="acctHead">
@@ -300,12 +320,6 @@
           <label class="field">Address <input name="url" type="url" placeholder="http://192.168.1.10:5030" spellcheck="false"></label>
           <label class="field">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
           <label class="field">Downloads folder inside Crate <input name="downloads_path" placeholder="/slskd-downloads" spellcheck="false"></label>
-          <label class="field">Playlist track quality
-            <select name="preview_quality"><option value="lossy_320">Lossy, up to 320 kbps</option><option value="best">Best available, including FLAC</option></select>
-          </label>
-          <label class="field">Full album quality
-            <select name="album_quality"><option value="best">Best available, including FLAC</option><option value="lossy_320">Lossy, up to 320 kbps</option></select>
-          </label>
           <label class="field">Full album destination folder <input name="album_destination" placeholder="Crate Albums" spellcheck="false"></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
@@ -441,7 +455,9 @@
   const SECRETS = ["token", "password", "api_key"];
   const accountBoxes = () => [...document.querySelectorAll(".account")];
   let acctDirty = false;
+  let qualityDirty = false;
   let savedPreviewSource = "youtube";
+  let savedQuality = { preview: "lossy_320", album: "best" };
 
   function showAccounts(s) {
     $("#scrobbleOn").checked = s.scrobble;
@@ -451,6 +467,14 @@
     savedPreviewSource = $("#previewSource").value;
     for (const r of document.querySelectorAll('input[name="history"]')) r.checked = r.value === s.history;
     modelDefaults = s.model_defaults;
+    savedQuality = {
+      preview: s.slskd.preview_quality || "lossy_320",
+      album: s.slskd.album_quality || "best",
+    };
+    $("#previewQuality").value = savedQuality.preview;
+    $("#albumQuality").value = savedQuality.album;
+    qualityDirty = false;
+    say($("#qualityMsg"), "");
     for (const box of accountBoxes()) {
       const saved = s[box.dataset.service];
       if (box.matches("details")) {
@@ -552,6 +576,13 @@
       }
       body[box.dataset.service] = fields;
     }
+    if (!only || only === "slskd") {
+      body.slskd = {
+        ...(body.slskd || {}),
+        preview_quality: $("#previewQuality").value,
+        album_quality: $("#albumQuality").value,
+      };
+    }
     return body;
   }
 
@@ -580,7 +611,30 @@
       say($("#acctMsg"), "Saved. The next run uses these.");
     } catch (err) { say($("#acctMsg"), err.message, true); }
   };
-  window.addEventListener("beforeunload", (e) => { if (acctDirty) e.preventDefault(); });
+  window.addEventListener("beforeunload", (e) => { if (acctDirty || qualityDirty) e.preventDefault(); });
+
+  $("#qualityForm").addEventListener("change", () => {
+    qualityDirty = $("#previewQuality").value !== savedQuality.preview || $("#albumQuality").value !== savedQuality.album;
+    say($("#qualityMsg"), qualityDirty ? "Unsaved changes" : "");
+  });
+  $("#qualityForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await api("/api/settings", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slskd: {
+          preview_quality: $("#previewQuality").value,
+          album_quality: $("#albumQuality").value,
+        } }),
+      });
+      savedQuality = {
+        preview: saved.slskd.preview_quality || "lossy_320",
+        album: saved.slskd.album_quality || "best",
+      };
+      qualityDirty = false;
+      say($("#qualityMsg"), "Saved.");
+    } catch (err) { say($("#qualityMsg"), err.message, true); }
+  });
 
   const settingsSections = [...document.querySelectorAll(".settings-main > section[id]")];
   const settingsLinks = [...document.querySelectorAll(".settings-nav a")];
