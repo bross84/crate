@@ -102,7 +102,7 @@ Open <http://localhost:8095> and go to **Settings** (under the button):
 
 Album covers in the picks and the playlist come from the Cover Art Archive (MusicBrainz). When it has none, Crate tries Discogs if you've saved a personal access token, which you can generate on your [Discogs developer settings](https://www.discogs.com/settings/developers) page. Crate downloads each cover once and keeps it in `art/`.
 
-To use slskd, see [slskd downloads](#slskd-downloads) for the shared-folder setup, then add its web address and a read/write API key under **Settings → Model and accounts → slskd**. Set the playlist and album quality presets and press **Test** and **Save accounts**.
+To use slskd, see [slskd downloads](#slskd-downloads) for the shared-folder setup, then add its web address and a read/write API key under **Settings → Connections → slskd**. Set the playlist and album quality presets under **Settings → Quality**, then press **Test** and **Save accounts**.
 
 Crate has to be running for scheduled runs to happen.
 
@@ -132,8 +132,8 @@ A playlist takes a few minutes to build, and the page shows songs as they arrive
 
 Crate offers two separate slskd actions:
 
-- **Playlist tracks** are short term preview files. Choose slskd as the playlist source and set the preview quality preset. Crate downloads only the individual tracks selected for the playlist, then moves them into its own `previews/` data folder.
-- **Download album** queues the matching audio files from one album folder. Its quality preset is independent, and the destination is a separate relative folder inside slskd's downloads directory (default `Crate Albums`).
+- **Playlist tracks** are short term preview files. Choose slskd as the playlist source and set the preview quality preset. Crate downloads only the individual tracks selected for the playlist, then moves them from the temporary `Crate Previews` folder into its own `previews/` data folder. If your music library scans all of slskd's downloads, exclude `Crate Previews` so it doesn't pick up a track during this brief handoff.
+- **Download album** queues the matching audio files from one album folder. Its quality preset is independent, and the destination is a separate relative folder inside slskd's downloads directory (default `Crate Albums`). The album stays there; Crate does not move it.
 
 For playlist tracks, Crate must be able to read and move completed files. Mount the same host downloads folder into both Docker containers. In a `.env` file next to Crate's compose file, set `SLSKD_DOWNLOADS_PATH` to that host folder; it appears inside Crate as `/slskd-downloads`. For example:
 
@@ -141,7 +141,7 @@ For playlist tracks, Crate must be able to read and move completed files. Mount 
 SLSKD_DOWNLOADS_PATH=/srv/slskd/downloads
 ```
 
-Then mount that same host folder into slskd at its own downloads path (for example, `/srv/slskd/downloads:/downloads` in slskd's compose file), and set **Downloads folder inside Crate** to `/slskd-downloads`. Ensure your local Crate compose file includes the volume mapping shown in `docker-compose.example.yml`. The default bind path `./slskd-downloads` is only a placeholder unless slskd uses that same host folder.
+Then mount that same host folder into slskd at its own downloads path (for example, `/srv/slskd/downloads:/downloads` in slskd's compose file), and set **Shared slskd folder path inside Crate** to `/slskd-downloads`. This setting only tells Crate where the shared folder is mounted; it does not change slskd's configured downloads path. Ensure your local Crate compose file includes the volume mapping shown in `docker-compose.example.yml`. The default bind path `./slskd-downloads` is only a placeholder unless slskd uses that same host folder.
 
 Full album downloads do not need the folder mounted into Crate; slskd queues them under the configured album destination. Results are chosen automatically from one matching album directory, so check the queued files in slskd after pressing **Download album**.
 

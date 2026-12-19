@@ -198,7 +198,7 @@
     <label class="field">Playlist track source
       <select id="previewSource"><option value="youtube">YouTube (yt-dlp)</option><option value="slskd">slskd</option></select>
     </label>
-    <p class="hint">slskd previews download only the individual tracks Crate selected for each playlist. The completed files are moved into Crate’s temporary preview folder.</p>
+    <p class="hint">slskd previews download only the individual tracks Crate selected for each playlist, then move the completed files into Crate’s temporary preview folder. If your library scans all of slskd’s downloads, exclude the temporary <code>Crate Previews</code> folder. Full album downloads stay in slskd’s downloads folder.</p>
   </section>
 
   <section id="quality" aria-labelledby="qualityHead">
@@ -315,12 +315,13 @@
       <details class="account account-details" data-service="slskd">
         <summary>slskd <small>optional</small></summary>
         <p class="hint">Use an API key with read/write access. Crate can fetch playlist tracks or queue a full album when you press its button.
-          For playlist tracks, mount slskd’s downloads folder into Crate at the path below.</p>
+          The path below only tells Crate where the shared slskd downloads folder is mounted; it does not change slskd’s download path.
+          Crate uses the mount to move completed playlist tracks into its own preview storage. Full albums remain in slskd’s downloads folder.</p>
         <div class="fields">
           <label class="field">Address <input name="url" type="url" placeholder="http://192.168.1.10:5030" spellcheck="false"></label>
           <label class="field">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
-          <label class="field">Downloads folder inside Crate <input name="downloads_path" placeholder="/slskd-downloads" spellcheck="false"></label>
-          <label class="field">Full album destination folder <input name="album_destination" placeholder="Crate Albums" spellcheck="false"></label>
+          <label class="field">Shared slskd folder path inside Crate <input name="downloads_path" placeholder="/slskd-downloads" spellcheck="false"></label>
+          <label class="field">Full album subfolder in slskd downloads <input name="album_destination" placeholder="Crate Albums" spellcheck="false"></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
       </details>
