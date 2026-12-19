@@ -28,14 +28,29 @@
     margin: 0; background: var(--paper); color: var(--ink);
     font-family: Archivo, "Helvetica Neue", Arial, sans-serif; line-height: 1.5;
   }
-  .wrap { max-width: 60rem; margin: 0 auto; padding: 2rem clamp(1rem, 3vw, 3rem) 4rem; }
+  .wrap { max-width: 78rem; margin: 0 auto; padding: 2rem clamp(1rem, 3vw, 3rem) 4rem; }
   header {
     display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
     gap: 1rem; border-bottom: 3px solid var(--ink); padding-bottom: 1rem;
   }
-  h1 { margin: 0; font-size: clamp(3rem, 10vw, 5.5rem); line-height: .8; font-weight: 900; font-stretch: 62%; }
+  h1 { margin: 0; font-size: clamp(2.75rem, 6vw, 4rem); line-height: .9; font-weight: 900; font-stretch: 62%; }
   h2 { font-size: 1.5rem; font-weight: 800; font-stretch: 75%; margin: 0 0 .5rem; }
   section { margin-top: 2.5rem; }
+  .settings-layout { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: clamp(2rem, 4vw, 4rem); align-items: start; margin-top: 2rem; }
+  .settings-nav { position: sticky; top: 1rem; display: grid; gap: .15rem; align-content: start; }
+  .settings-nav p { margin: 0 0 .45rem .65rem; color: var(--muted); font-size: .75rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+  .settings-nav a { display: block; padding: .5rem .65rem; border-radius: 2px; color: var(--muted); font-weight: 700; text-decoration: none; }
+  .settings-nav a:hover { background: var(--field); color: var(--ink); }
+  .settings-nav a[aria-current="location"] { background: var(--field); color: var(--ink); }
+  .settings-main { min-width: 0; }
+  .settings-main section { margin-top: 3rem; scroll-margin-top: 1rem; }
+  .settings-main section:first-child { margin-top: 0; }
+  .account-details { padding: 0; }
+  .account-details > summary { cursor: pointer; padding: .85rem 1.1rem; font-weight: 800; font-stretch: 75%; }
+  .account-details > summary small { margin-left: .35rem; color: var(--muted); font-weight: 400; font-stretch: 100%; }
+  .account-details[open] { padding-bottom: 1.1rem; }
+  .account-details[open] > summary { margin-bottom: .85rem; border-bottom: 1px solid var(--rule); }
+  .account-details > .hint, .account-details > .fields, .account-details > .check, .account-details > .row { margin-left: 1.1rem; margin-right: 1.1rem; }
   .hint { color: var(--muted); font-size: .9rem; margin: 0 0 .8rem; max-width: 70ch; }
   a { color: var(--accent); }
   button { font: inherit; cursor: pointer; }
@@ -110,6 +125,20 @@
   .msg.ok::before { content: "✓ "; color: #2e7d32; font-weight: 800; }
   @media (prefers-color-scheme: dark) { .msg.ok::before { color: #5cb860; } }
   #accountsSave { margin-top: .2rem; }
+  @media (max-width: 760px) {
+    .wrap { padding-top: 1.4rem; }
+    header { align-items: center; }
+    .settings-layout { display: block; margin-top: 1.25rem; }
+    .settings-nav {
+      top: 0; z-index: 10; display: flex; gap: .15rem; overflow-x: auto; white-space: nowrap;
+      margin: 0 -1rem 1rem; padding: .45rem 1rem; background: var(--paper); border-bottom: 1px solid var(--rule);
+      scrollbar-width: thin;
+    }
+    .settings-nav p { display: none; }
+    .settings-nav a { flex: 0 0 auto; padding: .45rem .65rem; }
+    .settings-main section { margin-top: 2.5rem; scroll-margin-top: 4.5rem; }
+    .settings-main section:first-child { margin-top: 0; }
+  }
 </style>
 </head>
 <body>
@@ -119,7 +148,17 @@
     <a href="/">← Back to picks</a>
   </header>
 
-  <section aria-labelledby="promptHead">
+  <div class="settings-layout">
+    <nav class="settings-nav" aria-label="Settings sections">
+      <p>On this page</p>
+      <a href="#prompt">Prompt</a>
+      <a href="#schedule">Schedule</a>
+      <a href="#playback">Preview playlists</a>
+      <a href="#connections">Connections</a>
+      <a href="#dry-run">Dry run</a>
+    </nav>
+    <main class="settings-main">
+  <section id="prompt" aria-labelledby="promptHead">
     <h2 id="promptHead">Prompt</h2>
     <p class="hint">Your taste notes for the model. On each run, Crate finds real candidate albums first (close matches, deep cuts and wildcards), then the model reads these notes and your Got, ♥, Want and Pass marks to choose ten and say why each one fits.</p>
     <textarea id="prompt" spellcheck="false" aria-labelledby="promptHead"></textarea>
@@ -130,7 +169,7 @@
     </div>
   </section>
 
-  <section aria-labelledby="schedHead">
+  <section id="schedule" aria-labelledby="schedHead">
     <h2 id="schedHead">Schedule</h2>
     <p id="schedNext"></p>
     <form id="schedForm">
@@ -146,7 +185,7 @@
     </form>
   </section>
 
-  <section aria-labelledby="previewHead">
+  <section id="playback" aria-labelledby="previewHead">
     <h2 id="previewHead">Preview playlists</h2>
     <p class="hint">After each run, Crate can download a couple of songs per pick for the player on the picks page.
       YouTube previews are about 3–5 MB a song. Turned off, each pick gets a YouTube search link instead.
@@ -161,7 +200,7 @@
     <p class="hint">slskd previews download only the individual tracks Crate selected for each playlist. The completed files are moved into Crate’s temporary preview folder.</p>
   </section>
 
-  <section aria-labelledby="acctHead">
+  <section id="connections" aria-labelledby="acctHead">
     <h2 id="acctHead">Model and accounts</h2>
     <p class="hint">Saved on this server in <code>settings.json</code>.
       Keys, tokens and passwords are never shown again after saving; leave one blank to keep it.</p>
@@ -230,8 +269,8 @@
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
       </fieldset>
 
-      <fieldset class="account" data-service="koito">
-        <legend>Koito <small>optional</small></legend>
+      <details class="account account-details" data-service="koito">
+        <summary>Koito <small>optional</small></summary>
         <p class="hint">A self-hosted scrobbler (<a href="https://koito.io" target="_blank" rel="noopener">koito.io</a>).
           Create an API key in Koito under Settings → API Keys. Leave the address blank to skip it.</p>
         <div class="fields">
@@ -240,10 +279,10 @@
         </div>
         <label class="check"><input type="checkbox" id="scrobbleKoito"> Scrobble preview songs to Koito</label>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
-      </fieldset>
+      </details>
 
-      <fieldset class="account" data-service="navidrome">
-        <legend>Navidrome <small>optional</small></legend>
+      <details class="account account-details" data-service="navidrome">
+        <summary>Navidrome <small>optional</small></summary>
         <p class="hint">Your library, so picks skip albums you already have. Leave the address blank to skip it.</p>
         <div class="fields">
           <label class="field">Address <input name="url" type="url" placeholder="http://192.168.1.10:4533" spellcheck="false"></label>
@@ -251,10 +290,10 @@
           <label class="field">Password <span class="with-btn"><input name="password" type="password" autocomplete="new-password" spellcheck="false"></span></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
-      </fieldset>
+      </details>
 
-      <fieldset class="account" data-service="slskd">
-        <legend>slskd <small>optional</small></legend>
+      <details class="account account-details" data-service="slskd">
+        <summary>slskd <small>optional</small></summary>
         <p class="hint">Use an API key with read/write access. Crate can fetch playlist tracks or queue a full album when you press its button.
           For playlist tracks, mount slskd’s downloads folder into Crate at the path below.</p>
         <div class="fields">
@@ -270,10 +309,10 @@
           <label class="field">Full album destination folder <input name="album_destination" placeholder="Crate Albums" spellcheck="false"></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
-      </fieldset>
+      </details>
 
-      <fieldset class="account" data-service="discogs">
-        <legend>Discogs <small>optional</small></legend>
+      <details class="account account-details" data-service="discogs">
+        <summary>Discogs <small>optional</small></summary>
         <p class="hint">Album covers, when Cover Art Archive doesn’t have one. Generate a personal access token on your
           <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Discogs developer settings</a>
           page and paste it here.</p>
@@ -281,7 +320,7 @@
           <label class="field">Personal access token <span class="with-btn"><input name="token" type="password" autocomplete="new-password" spellcheck="false"></span></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
-      </fieldset>
+      </details>
 
       <div class="row" id="accountsSave">
         <button class="ghost" type="submit">Save accounts</button>
@@ -290,7 +329,7 @@
     </form>
   </section>
 
-  <section aria-labelledby="dryHead">
+  <section id="dry-run" aria-labelledby="dryHead">
     <h2 id="dryHead">Dry run</h2>
     <p class="hint">Runs the whole pick process with your saved settings, prompt and model, and shows what it would
       pick and which songs would start each album's preview playlist. Nothing is saved, nothing is downloaded,
@@ -308,6 +347,8 @@
       <ul class="dry-notes" id="dryNotes"></ul>
     </div>
   </section>
+    </main>
+  </div>
 </div>
 
 <script>
@@ -412,6 +453,11 @@
     modelDefaults = s.model_defaults;
     for (const box of accountBoxes()) {
       const saved = s[box.dataset.service];
+      if (box.matches("details")) {
+        box.open = Object.values(saved || {}).some(value =>
+          value && typeof value === "object" ? value.set : String(value ?? "").trim() !== ""
+        );
+      }
       for (const input of box.querySelectorAll("input[name], select[name]")) {
         const value = saved[input.name];
         if (value === undefined) continue;
@@ -535,6 +581,21 @@
     } catch (err) { say($("#acctMsg"), err.message, true); }
   };
   window.addEventListener("beforeunload", (e) => { if (acctDirty) e.preventDefault(); });
+
+  const settingsSections = [...document.querySelectorAll(".settings-main > section[id]")];
+  const settingsLinks = [...document.querySelectorAll(".settings-nav a")];
+  if ("IntersectionObserver" in window) {
+    const sectionObserver = new IntersectionObserver((entries) => {
+      const visible = entries.filter(entry => entry.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (!visible) return;
+      for (const link of settingsLinks) {
+        if (link.hash === `#${visible.target.id}`) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
+      }
+    }, { rootMargin: "-10% 0px -70% 0px", threshold: [0, .1, .25, .5, .75, 1] });
+    settingsSections.forEach(section => sectionObserver.observe(section));
+  }
 
   // --- Preview playlists: saved as soon as it's ticked ---
   $("#previewsOn").addEventListener("change", async (e) => {
