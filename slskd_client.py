@@ -144,7 +144,7 @@ class Client:
             raise RuntimeError(f"slskd couldn't queue these files: {failures[0].get('message', 'unknown error')}")
         return batch_id, max(0, len(files) - len(failures))
 
-    def _wait_for_file(self, batch_id, destination, filename, timeout=900):
+    def _wait_for_file(self, batch_id, destination, filename, timeout=900, progress=None):
         if not self.downloads_path or not self.downloads_path.is_dir():
             raise RuntimeError("Mount slskd's downloads folder into Crate and set its path under Settings → slskd.")
         dest_root = (self.downloads_path / pathlib.PurePosixPath(destination)).resolve()
@@ -152,8 +152,14 @@ class Client:
         if dest_root != root and root not in dest_root.parents:
             raise RuntimeError("The slskd preview destination is outside its configured downloads folder.")
         deadline = time.monotonic() + timeout
+        started = time.monotonic()
+        last_report = -10
         basename = pathlib.PurePosixPath(filename).name.casefold()
         while time.monotonic() < deadline:
+            elapsed = int(time.monotonic() - started)
+            if progress and elapsed - last_report >= 10:
+                progress(f"Waiting for slskd transfer ({elapsed}s)")
+                last_report = elapsed
             try:
                 state = self._request("GET", f"/transfers/downloads/batches/{batch_id}").json()
             except httpx.HTTPStatusError:
@@ -174,19 +180,25 @@ class Client:
                 time.sleep(1)
         raise TimeoutError("Timed out waiting for slskd to download the preview track.")
 
-    def download_preview(self, artist, title, seconds, folder, number, quality, run_name):
+    def download_preview(self, artist, title, seconds, folder, number, quality, run_name, progress=None):
+        if progress:
+            progress("Searching slskd")
         search_id, results = self.search(f"{artist} {title}")
         candidates = self._track_candidates(results, artist, title, seconds, quality)
         if not candidates:
             raise RuntimeError(f"slskd found no matching {quality.replace('_', ' ')} file for {artist} — {title}.")
         _, response, item, info = candidates[0]
         destination = safe_relative(f"Crate Previews/{safe_part(run_name)}/{number:02d}-{uuid.uuid4().hex[:8]}")
+        if progress:
+            progress("Queueing track")
         batch_id, count = self._enqueue(response["username"], [item], destination, search_id)
         if not count:
             raise RuntimeError("slskd didn't queue the preview track.")
-        source = self._wait_for_file(batch_id, destination, info[0])
+        source = self._wait_for_file(batch_id, destination, info[0], progress=progress)
         target = folder / f"{number:02d}.{info[1]}"
         target.parent.mkdir(parents=True, exist_ok=True)
+        if progress:
+            progress("Moving preview into Crate")
         shutil.move(str(source), str(target))
         return target.name
 

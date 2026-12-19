@@ -875,9 +875,12 @@
     const pl = playlist, n = pl.tracks.length;
     const albums = new Set(pl.tracks.map((t) => markKey(t.artist, t.album))).size;
     const building = pl.state === "building", p = pl.progress || {};
+    const progressDetail = p.artist
+      ? `: ${p.artist} — ${p.album}${p.track ? ` · ${p.stage || "Working"}: ${p.track}` : ` · ${p.stage || "Working"}`}`
+      : "";
     $("#plCount").textContent = n ? `${n} ${n === 1 ? "song" : "songs"} · ${albums} ${albums === 1 ? "album" : "albums"}` : "";
     $("#previewMsg").textContent =
-      building ? (p.total ? `Downloading album ${Math.min(p.done + 1, p.total)} of ${p.total}…` : "Getting started…")
+      building ? (p.total ? `Album ${Math.min(p.done + 1, p.total)} of ${p.total}${progressDetail}…` : "Getting started…")
       : pl.state === "failed" ? `Couldn’t make the playlist: ${pl.error || "unknown error"}`
       : pl.state === "none" ? "No preview playlist for this list yet."
       : n ? "" : "No previews found for these albums.";

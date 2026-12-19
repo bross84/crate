@@ -844,7 +844,9 @@ def build_playlist(name):
             slskd.check()
         previews.build(
             path.read_text(), folder, listenbrainz_token(), skip=skip,
-            progress=lambda done, total: state.update(playlist={"name": name, "done": done, "total": total}),
+            progress=lambda done, total, detail=None: state.update(
+                playlist={"name": name, "done": done, "total": total, **(detail or {})}
+            ),
             slskd_client=slskd, slskd_quality=accounts["slskd"]["preview_quality"],
         )
         fetch_covers(name)
@@ -1108,6 +1110,8 @@ def get_playlist(name: str):
         playlist = {"state": "building" if building else "none", "tracks": [], "missing": []}
     if building:
         playlist.update(state="building", progress=building)
+    elif playlist.get("state") == "building":
+        playlist.update(state="failed", error="Crate restarted before this playlist finished. Make the playlist again to retry.")
     return playlist
 
 

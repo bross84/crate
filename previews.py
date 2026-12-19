@@ -222,7 +222,7 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
     save()
     lookup = Lookup(token)
     for n, (artist, album) in enumerate(picks):
-        progress(n, len(picks))
+        progress(n, len(picks), {"artist": artist, "album": album, "stage": "Looking up tracks"})
         try:
             last_error = None
             mbid = lookup.artist_mbid(artist)
@@ -246,8 +246,13 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
                 number = len(playlist["tracks"]) + 1
                 if slskd_client:
                     try:
+                        def report_stage(stage):
+                            progress(n, len(picks), {"artist": artist, "album": album,
+                                                    "track": title, "stage": stage})
+
                         file = slskd_client.download_preview(artist, title, seconds, folder, number,
-                                                              slskd_quality, folder.name)
+                                                              slskd_quality, folder.name,
+                                                              progress=report_stage)
                         video = {"id": None, "duration": seconds}
                         source = "slskd"
                     except Exception as exc:
