@@ -8,6 +8,7 @@ services:
       - "8095:8095"
     volumes:
       - ./data:/data   # picks, marks, settings, previews and covers
+      - ${SLSKD_DOWNLOADS_PATH:-./slskd-downloads}:/slskd-downloads   # share slskd's downloads folder for playlist previews
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets Crate reach a model server (Ollama, LM Studio) on this machine
     environment:

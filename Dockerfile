@@ -20,7 +20,7 @@ WORKDIR /app
 RUN mkdir -p /data && chown node:node /data /app
 USER node
 
-COPY --chown=node:node app.py discover.py previews.py index.html settings.html prompt.example.md ./
+COPY --chown=node:node app.py discover.py previews.py slskd_client.py index.html settings.html prompt.example.md ./
 COPY --chown=node:node icons ./icons
 RUN uv sync --script app.py
 

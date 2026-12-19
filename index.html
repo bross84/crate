@@ -511,7 +511,29 @@
               search.disabled = false;
             }
           };
-          cell.append(search, message);
+          const downloadAlbum = Object.assign(document.createElement("button"), { className: "link", textContent: "Download album" });
+          downloadAlbum.type = "button";
+          downloadAlbum.title = `Queue the full album ${artist} — ${album} in slskd`;
+          downloadAlbum.onclick = async () => {
+            downloadAlbum.disabled = true;
+            downloadAlbum.textContent = "Finding album…";
+            message.textContent = "";
+            message.classList.remove("error");
+            try {
+              const result = await api("/api/slskd/download-album", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ artist, album }),
+              });
+              message.textContent = result.message;
+            } catch (e) {
+              message.textContent = e.message;
+              message.classList.add("error");
+            } finally {
+              downloadAlbum.textContent = "Download album";
+              downloadAlbum.disabled = false;
+            }
+          };
+          cell.append(search, downloadAlbum, message);
         }
       });
       addMarkButtons(table, ai, bi);
@@ -886,7 +908,8 @@
       li.dataset.key = g.key;
       li.innerHTML = `<img class="cover" alt="" loading="lazy" decoding="async"><div class="album-body"><div class="album-head"><span class="names"><span class="al"></span><span class="ar"></span></span><span class="tag" hidden></span></div><ol class="tracks"></ol></div>`;
       const first = g.items[0][0], cover = li.querySelector(".cover");
-      setArt(cover, [artUrl(first.artist, first.album), first.art, `https://i.ytimg.com/vi/${first.video_id}/hqdefault.jpg`]);
+      setArt(cover, [artUrl(first.artist, first.album), first.art,
+        first.video_id ? `https://i.ytimg.com/vi/${first.video_id}/hqdefault.jpg` : null]);
       li.querySelector(".al").textContent = g.album;
       li.querySelector(".ar").textContent = g.artist;
       li.querySelector(".tracks").append(...g.items.map(([t, i]) => {
@@ -984,7 +1007,7 @@
     // Older playlists have no art saved; the YouTube thumbnail stands in.
     const art = new URL(artUrl(t.artist, t.album), location.href).href;
     $("#npArt").hidden = false;
-    setArt($("#npArt"), [art, t.art, `https://i.ytimg.com/vi/${t.video_id}/hqdefault.jpg`], () => { $("#npArt").hidden = true; });
+    setArt($("#npArt"), [art, t.art, t.video_id ? `https://i.ytimg.com/vi/${t.video_id}/hqdefault.jpg` : null], () => { $("#npArt").hidden = true; });
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title, artist: t.artist, album: t.album, artwork: [{ src: art, sizes: "250x250" }],

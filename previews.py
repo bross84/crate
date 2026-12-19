@@ -200,7 +200,8 @@ def download(video_id, dest_stem):
     return pathlib.Path(info["requested_downloads"][0]["filepath"]).name
 
 
-def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), progress=lambda done, total: None):
+def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), progress=lambda done, total: None,
+          slskd_client=None, slskd_quality="lossy_320"):
     """Download previews for a run into folder and write folder/playlist.json as it goes.
 
     skip holds "artist|album" keys (lowercased, as in marks.json) of albums to leave out.
@@ -229,8 +230,10 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
             if len(songs) < songs_per_album:
                 try:  # extra songs are a bonus: keep what ListenBrainz found if MusicBrainz is down
                     have = {bare(t) for t, *_ in songs}
-                    songs += [(*song, "youtube views") for song in
-                              rank_by_views(artist, album, lookup.tracklist(mbid, album)) if bare(song[0]) not in have]
+                    tracks = lookup.tracklist(mbid, album)
+                    if not slskd_client:
+                        tracks = rank_by_views(artist, album, tracks)
+                    songs += [(*song, "tracklist") for song in tracks if bare(song[0]) not in have]
                 except Exception as exc:
                     if not songs:
                         raise
@@ -240,25 +243,36 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
                 if got == songs_per_album:
                     break
                 file = video = None
-                for video in candidates(artist, title, seconds)[:3]:
-                    try:  # YouTube sometimes refuses one video (403); try the next match
-                        file = download(video["id"], folder / f"{len(playlist['tracks']) + 1:02d}")
-                        break
-                    except yt_dlp.utils.DownloadError as exc:
+                number = len(playlist["tracks"]) + 1
+                if slskd_client:
+                    try:
+                        file = slskd_client.download_preview(artist, title, seconds, folder, number,
+                                                              slskd_quality, folder.name)
+                        video = {"id": None, "duration": seconds}
+                        source = "slskd"
+                    except Exception as exc:
                         last_error = str(exc)
+                else:
+                    for video in candidates(artist, title, seconds)[:3]:
+                        try:  # YouTube sometimes refuses one video (403); try the next match
+                            file = download(video["id"], folder / f"{number:02d}")
+                            break
+                        except yt_dlp.utils.DownloadError as exc:
+                            last_error = str(exc)
                 if not file:
                     continue
                 playlist["tracks"].append({
                     "artist": artist, "album": album, "title": title, "file": file,
-                    "video_id": video["id"], "picked_by": source, "recording_mbid": recording_mbid,
-                    "seconds": round(seconds or video.get("duration") or 0),
-                    "art": art or f"https://i.ytimg.com/vi/{video['id']}/hqdefault.jpg",
+                    "video_id": video.get("id") if video else None, "picked_by": source, "recording_mbid": recording_mbid,
+                    "seconds": round(seconds or (video or {}).get("duration") or 0),
+                    "art": art or (f"https://i.ytimg.com/vi/{video['id']}/hqdefault.jpg" if video and video.get("id") else None),
                 })
                 got += 1
                 save()
             if not got:
                 playlist["missing"].append({"artist": artist, "album": album,
-                                            "reason": last_error or "No matching songs found on YouTube."})
+                                            "reason": last_error or ("No matching songs found on slskd." if slskd_client
+                                                                     else "No matching songs found on YouTube.")})
         except Exception as exc:  # one album failing shouldn't stop the rest
             playlist["missing"].append({"artist": artist, "album": album, "reason": str(exc)[:300]})
         save()

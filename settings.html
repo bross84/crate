@@ -148,13 +148,17 @@
 
   <section aria-labelledby="previewHead">
     <h2 id="previewHead">Preview playlists</h2>
-    <p class="hint">After each run, Crate can download a couple of songs per pick from YouTube (with yt-dlp) for the
-      player on the picks page, about 3–5 MB a song. Turned off, each pick gets a YouTube search link instead.
+    <p class="hint">After each run, Crate can download a couple of songs per pick for the player on the picks page.
+      YouTube previews are about 3–5 MB a song. Turned off, each pick gets a YouTube search link instead.
       Playlists already made are kept.</p>
     <div class="row">
       <label class="check"><input type="checkbox" id="previewsOn"> Download preview songs after each run</label>
       <span class="msg" id="previewsMsg" role="status"></span>
     </div>
+    <label class="field">Playlist track source
+      <select id="previewSource"><option value="youtube">YouTube (yt-dlp)</option><option value="slskd">slskd</option></select>
+    </label>
+    <p class="hint">slskd previews download only the individual tracks Crate selected for each playlist. The completed files are moved into Crate’s temporary preview folder.</p>
   </section>
 
   <section aria-labelledby="acctHead">
@@ -251,11 +255,19 @@
 
       <fieldset class="account" data-service="slskd">
         <legend>slskd <small>optional</small></legend>
-        <p class="hint">Search Soulseek for a pick from Crate. This starts a search in slskd; choose and download files there.
-          Use an API key with read/write access. Leave the address blank to skip it.</p>
+        <p class="hint">Use an API key with read/write access. Crate can fetch playlist tracks or queue a full album when you press its button.
+          For playlist tracks, mount slskd’s downloads folder into Crate at the path below.</p>
         <div class="fields">
           <label class="field">Address <input name="url" type="url" placeholder="http://192.168.1.10:5030" spellcheck="false"></label>
           <label class="field">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
+          <label class="field">Downloads folder inside Crate <input name="downloads_path" placeholder="/slskd-downloads" spellcheck="false"></label>
+          <label class="field">Playlist track quality
+            <select name="preview_quality"><option value="lossy_320">Lossy, up to 320 kbps</option><option value="best">Best available, including FLAC</option></select>
+          </label>
+          <label class="field">Full album quality
+            <select name="album_quality"><option value="best">Best available, including FLAC</option><option value="lossy_320">Lossy, up to 320 kbps</option></select>
+          </label>
+          <label class="field">Full album destination folder <input name="album_destination" placeholder="Crate Albums" spellcheck="false"></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
       </fieldset>
@@ -388,11 +400,14 @@
   const SECRETS = ["token", "password", "api_key"];
   const accountBoxes = () => [...document.querySelectorAll(".account")];
   let acctDirty = false;
+  let savedPreviewSource = "youtube";
 
   function showAccounts(s) {
     $("#scrobbleOn").checked = s.scrobble;
     $("#scrobbleKoito").checked = s.scrobble_koito;
     $("#previewsOn").checked = s.previews;
+    $("#previewSource").value = s.preview_source || "youtube";
+    savedPreviewSource = $("#previewSource").value;
     for (const r of document.querySelectorAll('input[name="history"]')) r.checked = r.value === s.history;
     modelDefaults = s.model_defaults;
     for (const box of accountBoxes()) {
@@ -478,6 +493,7 @@
     const body = {
       scrobble: $("#scrobbleOn").checked, scrobble_koito: $("#scrobbleKoito").checked,
       history: document.querySelector('input[name="history"]:checked')?.value,
+      preview_source: $("#previewSource").value,
     };
     for (const box of accountBoxes()) {
       if (only && box.dataset.service !== only) continue;
@@ -530,6 +546,21 @@
       $("#previewsMsg").classList.add("ok");
     } catch (err) {
       e.target.checked = !on;
+      $("#previewsMsg").classList.remove("ok");
+      say($("#previewsMsg"), err.message, true);
+    }
+  });
+
+  $("#previewSource").addEventListener("change", async (e) => {
+    const next = e.target.value;
+    try {
+      await api("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ preview_source: next }) });
+      savedPreviewSource = next;
+      say($("#previewsMsg"), next === "slskd" ? "Playlist tracks will come from slskd." : "Playlist tracks will come from YouTube.");
+      $("#previewsMsg").classList.add("ok");
+    } catch (err) {
+      e.target.value = savedPreviewSource;
       $("#previewsMsg").classList.remove("ok");
       say($("#previewsMsg"), err.message, true);
     }

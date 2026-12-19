@@ -322,7 +322,8 @@ ACCOUNT_FIELDS = {
     "model": {"backend": None, "base_url": None, "api_key": None, "model": None},  # blank: the CRATE_* environment
     "koito": {"url": None, "token": None},  # a self-hosted scrobbler with a ListenBrainz-compatible API
     "navidrome": {"url": "NAVIDROME_URL", "username": "NAVIDROME_USERNAME", "password": "NAVIDROME_PASSWORD"},
-    "slskd": {"url": None, "api_key": None},  # optional Soulseek search for a pick
+    "slskd": {"url": None, "api_key": None, "downloads_path": None,
+              "preview_quality": None, "album_quality": None, "album_destination": None},
     "discogs": {"token": None},  # album covers when Cover Art Archive has none
 }
 SECRET_FIELDS = {"token", "password", "api_key"}  # never sent back to the page
@@ -359,6 +360,13 @@ def read_settings():
     settings["scrobble"] = saved.get("scrobble", True) is not False  # to ListenBrainz
     settings["scrobble_koito"] = saved.get("scrobble_koito", True) is not False
     settings["previews"] = saved.get("previews", True) is not False  # download preview songs with yt-dlp
+    settings["preview_source"] = saved.get("preview_source", "youtube")
+    if settings["preview_source"] not in ("youtube", "slskd"):
+        settings["preview_source"] = "youtube"
+    settings["slskd"]["downloads_path"] = settings["slskd"]["downloads_path"] or "/slskd-downloads"
+    settings["slskd"]["preview_quality"] = settings["slskd"]["preview_quality"] or "lossy_320"
+    settings["slskd"]["album_quality"] = settings["slskd"]["album_quality"] or "best"
+    settings["slskd"]["album_destination"] = settings["slskd"]["album_destination"] or "Crate Albums"
     # Where picks start from: "listenbrainz", or "koito". Koito when it's the only one set up.
     history = saved.get("history")
     if history not in HISTORY_SOURCES:
@@ -377,7 +385,7 @@ def write_settings(settings):
 def public_settings():
     """Settings for the page: secrets only say whether they're set, plus their last 4 characters."""
     settings = read_settings()
-    out = {key: settings[key] for key in ("scrobble", "scrobble_koito", "history", "previews")}
+    out = {key: settings[key] for key in ("scrobble", "scrobble_koito", "history", "previews", "preview_source")}
     # What a blank Model field falls back to, for the page to show (never the key itself)
     out["model_defaults"] = {"backend": ENV_MODEL["backend"], "base_url": ENV_MODEL["base_url"] or DEFAULT_BASE_URL,
                              "model": ENV_MODEL["model"], "claude_model": ENV_MODEL["claude_model"],
@@ -404,6 +412,7 @@ class SettingsIn(BaseModel):
     scrobble: bool | None = None
     scrobble_koito: bool | None = None
     previews: bool | None = None
+    preview_source: Literal["youtube", "slskd"] | None = None
     history: Literal["listenbrainz", "koito"] | None = None
 
 
@@ -423,7 +432,7 @@ def merged_settings(body: SettingsIn):
             raise HTTPException(400, "The slskd address needs to start with http:// or https://.")
     if body.scrobble is not None:
         settings["scrobble"] = body.scrobble
-    for key in ("scrobble_koito", "history", "previews"):
+    for key in ("scrobble_koito", "history", "previews", "preview_source"):
         if getattr(body, key) is not None:
             settings[key] = getattr(body, key)
     m = settings["model"]
@@ -437,6 +446,21 @@ def merged_settings(body: SettingsIn):
         settings["koito"]["url"] = koito_base(settings["koito"]["url"])
         if not re.match(r"https?://", settings["koito"]["url"]):
             raise HTTPException(400, "The Koito address needs to start with http:// or https://.")
+    sk = settings["slskd"]
+    sk["downloads_path"] = sk["downloads_path"].strip()
+    if sk["downloads_path"] and not pathlib.Path(sk["downloads_path"]).is_absolute():
+        raise HTTPException(400, "The slskd downloads path must be absolute inside the Crate container.")
+    if sk["preview_quality"] not in ("lossy_320", "best"):
+        raise HTTPException(400, "Choose a slskd preview quality preset.")
+    if sk["album_quality"] not in ("lossy_320", "best"):
+        raise HTTPException(400, "Choose a slskd album quality preset.")
+    try:
+        import slskd_client
+        sk["album_destination"] = slskd_client.safe_relative(sk["album_destination"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if settings["preview_source"] == "slskd" and not (sk["url"] and sk["api_key"]):
+        raise HTTPException(400, "Save the slskd address and API key before choosing slskd for previews.")
     return settings
 
 
@@ -516,7 +540,7 @@ def check_account(service, a):
             if r.status_code in (401, 403):
                 raise ValueError("slskd rejected that API key. Use a read/write key to start searches.")
             r.raise_for_status()
-            return "Connected to slskd."
+            return "Connected to slskd. The key can access the API."
         if service == "discogs":
             if not a["token"]:
                 raise ValueError("Enter a Discogs personal access token.")
@@ -573,9 +597,15 @@ def test_account(service: str, body: SettingsIn):
     if service not in ACCOUNT_FIELDS:
         raise HTTPException(404, "No such account.")
     try:
+        settings = merged_settings(body)
         if service == "model":
-            return {"ok": True, "message": check_model(model_config(merged_settings(body)))}
-        return {"ok": True, "message": check_account(service, merged_settings(body)[service])}
+            return {"ok": True, "message": check_model(model_config(settings))}
+        message = check_account(service, settings[service])
+        if service == "slskd" and settings["preview_source"] == "slskd":
+            folder = pathlib.Path(settings["slskd"]["downloads_path"]).expanduser()
+            if not folder.is_dir():
+                raise ValueError(f"Mount slskd's downloads folder into Crate at {folder} to use it for playlist tracks.")
+        return {"ok": True, "message": message}
     except ValueError as exc:
         return {"ok": False, "message": str(exc)}
     except httpx.TimeoutException:
@@ -603,7 +633,7 @@ def slskd_search(body: SlskdSearchIn):
                        headers={"X-API-Key": cfg["api_key"]},
                        json={"searchText": f"{artist} {album}", "fileLimit": 10000,
                              "filterResponses": True, "responseLimit": 100,
-                             "searchTimeout": 30000, "minimumResponseFileCount": 1},
+                             "searchTimeout": 15000, "minimumResponseFileCount": 1},
                        timeout=20)
         if r.status_code in (401, 403):
             raise HTTPException(502, "slskd rejected the API key. Check that it has read/write access.")
@@ -617,10 +647,34 @@ def slskd_search(body: SlskdSearchIn):
         raise HTTPException(502, f"Couldn't start the slskd search: {str(exc)[:250] or type(exc).__name__}")
 
 
+@app.post("/api/slskd/download-album")
+def slskd_download_album(body: SlskdSearchIn):
+    """Queue the best matching full album into slskd's separate destination."""
+    artist, album = body.artist.strip(), body.album.strip()
+    if not artist or not album or len(artist) > 300 or len(album) > 300:
+        raise HTTPException(400, "Enter a valid artist and album.")
+    cfg = read_settings()["slskd"]
+    if not (cfg["url"] and cfg["api_key"]):
+        raise HTTPException(409, "Set up slskd under Settings → Accounts first.")
+    client = None
+    try:
+        import slskd_client
+        client = slskd_client.Client(cfg["url"], cfg["api_key"])
+        batch, count, destination = client.queue_album(artist, album, cfg["album_quality"], cfg["album_destination"])
+        return {"ok": True, "message": f"Queued {count} album files in slskd → {destination}.",
+                "batch": batch, "count": count, "destination": destination}
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(502, f"Couldn't queue the slskd album download: {str(exc)[:300] or type(exc).__name__}")
+    finally:
+        if client:
+            client.close()
+
+
 @app.get("/api/integrations")
 def get_integrations():
-    slskd = read_settings()["slskd"]
-    return {"slskd": bool(slskd["url"] and slskd["api_key"])}
+    settings = read_settings()
+    slskd = settings["slskd"]
+    return {"slskd": bool(slskd["url"] and slskd["api_key"]), "preview_source": settings["preview_source"]}
 
 
 # --- Scrobbling: the player reports a song when it starts and once you've heard half of it ---
@@ -775,15 +829,23 @@ def build_playlist(name):
         if (state["playlist"] or {}).get("name") == name and not state["playlist"]["total"]:
             state["playlist"] = None  # drop this run's placeholder; another build holds the lock
         return False
+    slskd = None
     try:
         path, _ = find_pick(name)
         folder = preview_dir(name)
         shutil.rmtree(folder, ignore_errors=True)
         state["playlist"] = {"name": name, "done": 0, "total": 0}
         skip = {key for key, mark in read_marks().items() if mark in ("got", "pass")}
+        accounts = read_settings()
+        if accounts["preview_source"] == "slskd":
+            import slskd_client
+            cfg = accounts["slskd"]
+            slskd = slskd_client.Client(cfg["url"], cfg["api_key"], cfg["downloads_path"])
+            slskd.check()
         previews.build(
             path.read_text(), folder, listenbrainz_token(), skip=skip,
             progress=lambda done, total: state.update(playlist={"name": name, "done": done, "total": total}),
+            slskd_client=slskd, slskd_quality=accounts["slskd"]["preview_quality"],
         )
         fetch_covers(name)
     except Exception as exc:
@@ -791,6 +853,8 @@ def build_playlist(name):
         (preview_dir(name) / "playlist.json").write_text(json.dumps(
             {"state": "failed", "error": str(exc)[-500:], "tracks": [], "missing": []}))
     finally:
+        if slskd:
+            slskd.close()
         state["playlist"] = None
         playlist_lock.release()
     return True
@@ -1164,7 +1228,7 @@ def get_art(artist: str, album: str):
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
 
 
-PREVIEW_FILE = re.compile(r"\d{2}\.(webm|m4a|mp4|opus|ogg)")
+PREVIEW_FILE = re.compile(r"\d{2}\.(webm|m4a|mp4|opus|ogg|mp3|aac|flac|wav)")
 
 
 @app.get("/api/previews/{name}/{file}")
@@ -1173,7 +1237,8 @@ def get_preview(name: str, file: str):
     path = preview_dir(name) / file
     if not PREVIEW_FILE.fullmatch(file) or not path.exists():
         raise HTTPException(404, "No such preview.")
-    media = {"webm": "audio/webm", "m4a": "audio/mp4", "mp4": "audio/mp4", "opus": "audio/ogg", "ogg": "audio/ogg"}
+    media = {"webm": "audio/webm", "m4a": "audio/mp4", "mp4": "audio/mp4", "opus": "audio/ogg", "ogg": "audio/ogg",
+             "mp3": "audio/mpeg", "aac": "audio/aac", "flac": "audio/flac", "wav": "audio/wav"}
     return FileResponse(path, media_type=media[path.suffix[1:]])
 
 

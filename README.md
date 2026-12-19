@@ -21,11 +21,11 @@ Then mark each pick:
 - **Want**: you'd like to pick it up later. The row turns amber and the album goes on your wishlist.
 - **Pass**: you previewed it and it's not for you. The row turns grey.
 
-Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist. If you connect [slskd](https://github.com/slskd/slskd) under Settings, each album also gets **Search slskd**, which starts an album search in your Soulseek client.
+Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist. If you connect [slskd](https://github.com/slskd/slskd), each pick gets **Search slskd** and **Download album**. The latter queues the best matching album folder into its own destination.
 
 Your marks are fed back into every future run. Loved albums count most, Got and Want albums count as liked, and passed albums are a mild "less of this" hint. An album is never suggested twice, and artists from the last 12 runs are left out too.
 
-Each list also gets a **preview playlist**: after a run, Crate downloads the 2 most popular songs from each album and plays them in a player at the bottom of the page. Press **▶ Play all** under **Playlist** in the sidebar for all of them, **▶ Play** on a row for one album, or a song in the playlist to start there, and mark albums as you listen. Albums you've marked Got or Pass are skipped. The player works with your computer's media keys and media controls. Downloads can be turned off under **Settings → Preview playlists**; each pick then gets a YouTube search link instead. See [Preview playlists](#preview-playlists).
+Each list also gets a **preview playlist**: after a run, Crate downloads the 2 most popular songs from each album and plays them in a player at the bottom of the page. Choose YouTube or slskd as the source under **Settings → Preview playlists**. Press **▶ Play all** under **Playlist** in the sidebar for all of them, **▶ Play** on a row for one album, or a song in the playlist to start there, and mark albums as you listen. Albums you've marked Got or Pass are skipped. The player works with your computer's media keys and media controls. See [Preview playlists](#preview-playlists).
 
 On a phone, the playlist comes first and the picks turn into cards. On an iPhone, Safari's **Share → Add to Home Screen** gives Crate its own icon.
 
@@ -65,7 +65,7 @@ The numbers are at the top of `discover.py`.
   - A free [ListenBrainz](https://listenbrainz.org/) account, with its token (on your [ListenBrainz settings page](https://listenbrainz.org/settings/)). Navidrome can scrobble to ListenBrainz (turn it on under Personal in its web UI), and ListenBrainz can [import your Last.fm history](https://listenbrainz.org/settings/import/). New accounts and fresh imports can take a day or so before stats appear.
   - A self-hosted [Koito](https://koito.io) server and an API key from it (Koito: Settings → API Keys). Koito can import from Last.fm, ListenBrainz, Maloja and Spotify. Adding a token from a free ListenBrainz account too is worth it: without one, Crate can't rank an artist's albums by popularity, so it takes them from MusicBrainz instead, which is slower.
 - Optional: a Navidrome server, so Crate skips albums you own
-- Optional: [slskd](https://github.com/slskd/slskd), to start Soulseek searches for picks from Crate
+- Optional: [slskd](https://github.com/slskd/slskd), to source preview tracks or queue a full album from a pick
 - Optional, for the model step: an API key for any OpenAI-compatible provider (e.g. [OpenRouter](https://openrouter.ai/keys)), a local model server, or [Claude Code](https://claude.com/claude-code)
 
 ## Setup
@@ -102,7 +102,7 @@ Open <http://localhost:8095> and go to **Settings** (under the button):
 
 Album covers in the picks and the playlist come from the Cover Art Archive (MusicBrainz). When it has none, Crate tries Discogs if you've saved a personal access token, which you can generate on your [Discogs developer settings](https://www.discogs.com/settings/developers) page. Crate downloads each cover once and keeps it in `art/`.
 
-To use slskd, add its web address and a read/write API key under **Settings → Model and accounts → slskd**, press **Test**, then **Save accounts**. Choose **Search slskd** on a pick to start a search for its artist and album; review results and choose files in slskd. Searches are only started when you press that button.
+To use slskd, see [slskd downloads](#slskd-downloads) for the shared-folder setup, then add its web address and a read/write API key under **Settings → Model and accounts → slskd**. Set the playlist and album quality presets and press **Test** and **Save accounts**.
 
 Crate has to be running for scheduled runs to happen.
 
@@ -118,15 +118,32 @@ The key is saved in `settings.json` with your other accounts and never shown on 
 
 ## Preview playlists
 
-After each run, Crate makes a playlist of a couple of songs per pick, so you can hear them without leaving the page:
+After each run, Crate makes a playlist of a couple of songs per pick, so you can hear them without leaving the page. Under **Settings → Preview playlists**, choose **YouTube (yt-dlp)** or **slskd** as the track source. With slskd, Crate searches for each selected song, downloads one matching track, and moves it into Crate's temporary playlist folder. The default **Lossy, up to 320 kbps** preset avoids large FLAC preview files; **Best available, including FLAC** is also available.
 
-1. The songs are each album's most-played on ListenBrainz (this needs your ListenBrainz token). When ListenBrainz knows too little about an album, Crate takes its tracklist from MusicBrainz and ranks the songs by YouTube views.
-2. yt-dlp finds each song on YouTube, skipping live versions, covers and videos whose length doesn't match the album version, and downloads only the audio (Opus or AAC, about 130 kbps). ffmpeg isn't needed.
+1. The songs are each album's most-played on ListenBrainz (this needs your ListenBrainz token). When ListenBrainz knows too little about an album, Crate takes its tracklist from MusicBrainz; YouTube views help rank it when YouTube is the selected source.
+2. With YouTube selected, yt-dlp finds each song, skipping live versions, covers and videos whose length doesn't match the album version, and downloads only the audio (Opus or AAC, about 130 kbps). With slskd selected, Crate searches for that track and selects a matching audio file within the configured quality preset.
 3. The audio and a `playlist.json` go in `previews/<run>/`. Nothing is added to Navidrome.
 
 To turn downloads off, untick **Download preview songs after each run** under **Settings → Preview playlists**. Runs then skip yt-dlp entirely, each pick gets a YouTube search link in place of **▶ Play**, and playlists already made are kept. With downloads on, the YouTube link only shows for albums no previews were found for.
 
-A playlist takes a few minutes to build, and the page shows songs as they arrive. Archiving or deleting a list deletes its previews. **Make playlist** above a list builds one again. Previews take about 3–5 MB a song.
+A playlist takes a few minutes to build, and the page shows songs as they arrive. Archiving or deleting a list deletes its previews. **Make playlist** above a list builds one again. YouTube previews take about 3–5 MB a song; slskd preview files are moved out of its downloads folder after Crate receives them.
+
+## slskd downloads
+
+Crate offers two separate slskd actions:
+
+- **Playlist tracks** are short term preview files. Choose slskd as the playlist source and set the preview quality preset. Crate downloads only the individual tracks selected for the playlist, then moves them into its own `previews/` data folder.
+- **Download album** queues the matching audio files from one album folder. Its quality preset is independent, and the destination is a separate relative folder inside slskd's downloads directory (default `Crate Albums`).
+
+For playlist tracks, Crate must be able to read and move completed files. Mount the same host downloads folder into both Docker containers. In a `.env` file next to Crate's compose file, set `SLSKD_DOWNLOADS_PATH` to that host folder; it appears inside Crate as `/slskd-downloads`. For example:
+
+```sh
+SLSKD_DOWNLOADS_PATH=/srv/slskd/downloads
+```
+
+Then mount that same host folder into slskd at its own downloads path (for example, `/srv/slskd/downloads:/downloads` in slskd's compose file), and set **Downloads folder inside Crate** to `/slskd-downloads`. Ensure your local Crate compose file includes the volume mapping shown in `docker-compose.example.yml`. The default bind path `./slskd-downloads` is only a placeholder unless slskd uses that same host folder.
+
+Full album downloads do not need the folder mounted into Crate; slskd queues them under the configured album destination. Results are chosen automatically from one matching album directory, so check the queued files in slskd after pressing **Download album**.
 
 YouTube changes often, and an old yt-dlp stops working. The Docker image and `crate.service.example` both check for a newer yt-dlp every time Crate starts (`uv run --upgrade-package yt-dlp app.py`); do the same if you start Crate by hand.
 
@@ -152,7 +169,7 @@ The server listens on all network interfaces and has no login: anyone who can op
 These files hold credentials or personal listening data. They're git-ignored and never committed:
 `settings.json`, `.env`, `prompt.md`, `marks.json`, `schedule.json`, `listens.pending.json`, `cache.json`, `picks/`, `previews/`, `art/`, and `data/` when you run Crate in Docker.
 
-What leaves your server: Crate reads your listening stats from ListenBrainz or Koito and looks artists and albums up on ListenBrainz and MusicBrainz. The model step sends the shortlist, your prompt and the albums you've marked to the model provider you choose (nothing with a local model, or with No model). Preview songs are searched for and downloaded from YouTube.
+What leaves your server: Crate reads your listening stats from ListenBrainz or Koito and looks artists and albums up on ListenBrainz and MusicBrainz. The model step sends the shortlist, your prompt and the albums you've marked to the model provider you choose (nothing with a local model, or with No model). Preview lookups use YouTube or slskd, depending on your selected source; slskd searches are sent to the Soulseek network.
 
 ## Credits
 
