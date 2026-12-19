@@ -363,7 +363,7 @@ def read_settings():
     settings["preview_source"] = saved.get("preview_source", "youtube")
     if settings["preview_source"] not in ("youtube", "slskd"):
         settings["preview_source"] = "youtube"
-    settings["slskd"]["downloads_path"] = settings["slskd"]["downloads_path"] or "/slskd-downloads"
+    settings["slskd"]["downloads_path"] = settings["slskd"]["downloads_path"] or "/app/downloads"
     settings["slskd"]["preview_quality"] = settings["slskd"]["preview_quality"] or "lossy_320"
     settings["slskd"]["album_quality"] = settings["slskd"]["album_quality"] or "best"
     settings["slskd"]["album_destination"] = settings["slskd"]["album_destination"] or "Crate Albums"

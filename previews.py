@@ -223,8 +223,9 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
     lookup = Lookup(token)
     for n, (artist, album) in enumerate(picks):
         progress(n, len(picks), {"artist": artist, "album": album, "stage": "Looking up tracks"})
+        last_error = None
+        songs = []
         try:
-            last_error = None
             mbid = lookup.artist_mbid(artist)
             songs = [(*song, "listenbrainz") for song in lookup.popular_songs(mbid, album)]
             if len(songs) < songs_per_album:
@@ -238,6 +239,27 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
                     if not songs:
                         raise
                     last_error = str(exc)
+        except Exception as exc:
+            last_error = str(exc)
+        if slskd_client and len(songs) < songs_per_album:
+            try:
+                supplement = slskd_client.album_tracks(
+                    artist, album, slskd_quality, limit=songs_per_album * 2,
+                    progress=lambda stage: progress(n, len(picks), {
+                        "artist": artist, "album": album, "stage": stage,
+                    }),
+                )
+                have = {bare(t) for t, *_ in songs}
+                for title, seconds in supplement:
+                    if len(songs) >= songs_per_album:
+                        break
+                    if bare(title) in have:
+                        continue
+                    songs.append((title, seconds, None, None, "slskd-album"))
+                    have.add(bare(title))
+            except Exception as exc:
+                if not songs:
+                    last_error = str(exc)
             got = 0
             for title, seconds, art, recording_mbid, source in songs:
                 if got == songs_per_album:
@@ -250,7 +272,7 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
                             progress(n, len(picks), {"artist": artist, "album": album,
                                                     "track": title, "stage": stage})
 
-                        file = slskd_client.download_preview(artist, title, seconds, folder, number,
+                        file = slskd_client.download_preview(artist, album, title, seconds, folder, number,
                                                               slskd_quality, folder.name,
                                                               progress=report_stage)
                         video = {"id": None, "duration": seconds}
