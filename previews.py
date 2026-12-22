@@ -9,6 +9,8 @@ Audio goes to previews/<run>/ with a playlist.json, and never touches Navidrome.
 import json
 import pathlib
 import re
+import shutil
+import subprocess
 import time
 import unicodedata
 
@@ -26,6 +28,10 @@ NOT_ALBUM_VERSION = re.compile(
     re.I,
 )
 FILLER_TRACK = re.compile(r"^(?:intro|outro|interlude|skit|segue|silence|untitled|hidden track)(?:\s+\d+)?$", re.I)
+# Loudness: rsgain measures each preview (EBU R128) and writes ReplayGain 2.0 tags. Browsers
+# ignore those tags, so the gain is saved in playlist.json too and the player applies it.
+LOUDNESS_TARGET = -18  # LUFS, the ReplayGain 2.0 reference level
+RSGAIN_FORMATS = {".mp3", ".m4a", ".mp4", ".opus", ".ogg", ".oga", ".flac", ".wav", ".aiff", ".wv", ".ape"}
 ALTERNATE_TRACK = re.compile(r"(?:[\[(]|[-–—])\s*(?:live|demo|remix|rehearsal|alternate take)\b|\s(?:demo|live version|alternate take)$", re.I)
 
 
@@ -230,10 +236,63 @@ def rank_by_views(artist, album, tracks):
     return ranked + [t for t in tracks if t[0] not in views]
 
 
+def loudness(path):
+    """Measure a song with rsgain and tag it. {"gain_db", "peak"}, or None when that can't be done.
+
+    Track gain only: a preview playlist mixes albums, so album gain would mean nothing here.
+    """
+    path = pathlib.Path(path)
+    rsgain = shutil.which("rsgain")
+    if not rsgain or path.suffix.lower() not in RSGAIN_FORMATS:
+        return None
+    try:
+        result = subprocess.run(
+            [rsgain, "custom", "--tagmode=i", f"--loudness={LOUDNESS_TARGET}", "--true-peak",
+             "--clip-mode=p", "--output", "--quiet", str(path)],
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in result.stdout.splitlines():
+        cols = line.split("\t")
+        if len(cols) >= 4 and cols[0] == path.name:
+            try:
+                return {"gain_db": round(float(cols[2]), 2), "peak": round(float(cols[3]), 6)}
+            except ValueError:
+                return None
+    return None
+
+
+def normalize(folder):
+    """Measure every song in folder/playlist.json that has no gain yet. How many were measured."""
+    manifest = folder / "playlist.json"
+    try:
+        playlist = json.loads(manifest.read_text())
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(playlist, dict) or playlist.get("state") == "building":
+        return 0
+    measured = 0
+    for track in playlist.get("tracks", []):
+        file = folder / pathlib.Path(track.get("file", "")).name
+        if "gain_db" in track or not file.is_file():
+            continue
+        level = loudness(file)
+        if level:
+            track.update(level)
+            measured += 1
+    if measured:
+        tmp = manifest.with_suffix(".tmp")
+        tmp.write_text(json.dumps(playlist, indent=1))
+        tmp.replace(manifest)
+    return measured
+
+
 def download(video_id, dest_stem):
     opts = {
         "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
-        "retries": 3, "format": "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+        # AAC first: rsgain can measure and tag it, and it can't tag WebM.
+        "retries": 3, "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
         "outtmpl": f"{dest_stem}.%(ext)s",
         "js_runtimes": {"node": {}},
     }
@@ -362,12 +421,16 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
                             last_error = str(exc)
                 if not file:
                     continue
+                progress(n, len(picks), {"artist": artist, "album": album, "track": title,
+                                         "stage": "Measuring loudness"})
+                level = loudness(folder / file) or {}
                 playlist["tracks"].append({
                     "artist": artist, "album": album, "title": title, "file": file,
                     "video_id": video.get("id") if video else None, "picked_by": source,
                     "selection_source": selection_source, "recording_mbid": recording_mbid,
                     "seconds": round(seconds or (video or {}).get("duration") or 0),
                     "art": art or (f"https://i.ytimg.com/vi/{video['id']}/hqdefault.jpg" if video and video.get("id") else None),
+                    **level,
                 })
                 got += 1
                 number += 1

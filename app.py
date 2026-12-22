@@ -1252,7 +1252,21 @@ def get_preview(name: str, file: str):
     return FileResponse(path, media_type=media[path.suffix[1:]], headers={"Cache-Control": "no-store"})
 
 
+def normalize_previews():
+    """Measure loudness for songs in playlists made before Crate used rsgain."""
+    if not shutil.which("rsgain") or not PREVIEWS.is_dir():
+        return
+    for folder in sorted(PREVIEWS.iterdir()):
+        if not folder.is_dir():
+            continue
+        with playlist_lock:  # never alongside a build writing the same playlist.json
+            with contextlib.suppress(Exception):
+                if measured := previews.normalize(folder):
+                    print(f"Measured loudness for {measured} preview songs in {folder.name}")
+
+
 if __name__ == "__main__":
+    threading.Thread(target=normalize_previews, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=retry_pending_listens, daemon=True).start()
     uvicorn.run(app, host="0.0.0.0", port=PORT)

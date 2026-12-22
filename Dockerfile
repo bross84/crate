@@ -2,9 +2,24 @@
 # uv brings Python and the dependencies listed in app.py. The model is reached over an
 # OpenAI-compatible API (OpenRouter, OpenAI, Ollama, ...): set CRATE_MODEL, CRATE_BASE_URL and
 # CRATE_API_KEY, or CRATE_BACKEND=none for no model.
+# rsgain measures each preview song's loudness so the player can even them out. Its release build
+# is x86-64 only; on other machines the image builds without it and songs play as downloaded.
+FROM debian:bookworm-slim AS rsgain
+ARG TARGETARCH
+ARG RSGAIN_VERSION=3.8
+ARG RSGAIN_SHA256=4939de3b2022a50edc0751343b10a791ea8c1c9ca6505012f21413bf8de365a0
+RUN mkdir -p /out && if [ "${TARGETARCH:-amd64}" = "amd64" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+      && curl -fsSL -o /tmp/rsgain.tar.xz "https://github.com/complexlogic/rsgain/releases/download/v${RSGAIN_VERSION}/rsgain-${RSGAIN_VERSION}-Linux.tar.xz" \
+      && echo "${RSGAIN_SHA256}  /tmp/rsgain.tar.xz" | sha256sum -c - \
+      && tar -xJf /tmp/rsgain.tar.xz -C /tmp \
+      && cp "/tmp/rsgain-${RSGAIN_VERSION}-Linux/rsgain" /out/; \
+    fi
+
 FROM node:22-bookworm-slim
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=rsgain /out/ /usr/local/bin/
 
 # Optional: build with --build-arg INSTALL_CLAUDE=true and set CRATE_BACKEND=claude to use
 # Claude Code instead (it then needs CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`).
