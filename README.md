@@ -21,7 +21,7 @@ Then mark each pick:
 - **Want**: you'd like to pick it up later. The row turns amber and the album goes on your wishlist.
 - **Pass**: you previewed it and it's not for you. The row turns grey.
 
-Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist. If you connect [slskd](https://github.com/slskd/slskd), each pick gets **Search slskd** and **Download album**. The latter queues the best matching album folder into its own destination.
+Press **Wishlist** next to Settings (or under **Wishlist** in the sidebar) to see every album you've marked Want, from all your lists. Press **Got** on one once you've picked it up and it leaves the wishlist. If you connect [slskd](https://github.com/slskd/slskd), each pick gets **Search slskd** to start a search you can review and download from manually.
 
 Your marks are fed back into every future run. Loved albums count most, Got and Want albums count as liked, and passed albums are a mild "less of this" hint. An album is never suggested twice, and artists from the last 12 runs are left out too.
 
@@ -65,7 +65,7 @@ The numbers are at the top of `discover.py`.
   - A free [ListenBrainz](https://listenbrainz.org/) account, with its token (on your [ListenBrainz settings page](https://listenbrainz.org/settings/)). Navidrome can scrobble to ListenBrainz (turn it on under Personal in its web UI), and ListenBrainz can [import your Last.fm history](https://listenbrainz.org/settings/import/). New accounts and fresh imports can take a day or so before stats appear.
   - A self-hosted [Koito](https://koito.io) server and an API key from it (Koito: Settings → API Keys). Koito can import from Last.fm, ListenBrainz, Maloja and Spotify. Adding a token from a free ListenBrainz account too is worth it: without one, Crate can't rank an artist's albums by popularity, so it takes them from MusicBrainz instead, which is slower.
 - Optional: a Navidrome server, so Crate skips albums you own
-- Optional: [slskd](https://github.com/slskd/slskd), to source preview tracks or queue a full album from a pick
+- Optional: [slskd](https://github.com/slskd/slskd), to source preview tracks or search for an album from a pick
 - Optional, for the model step: an API key for any OpenAI-compatible provider (e.g. [OpenRouter](https://openrouter.ai/keys)), a local model server, or [Claude Code](https://claude.com/claude-code)
 
 ## Setup
@@ -102,7 +102,7 @@ Open <http://localhost:8095> and go to **Settings** (under the button):
 
 Album covers in the picks and the playlist come from the Cover Art Archive (MusicBrainz). When it has none, Crate tries Discogs if you've saved a personal access token, which you can generate on your [Discogs developer settings](https://www.discogs.com/settings/developers) page. Crate downloads each cover once and keeps it in `art/`.
 
-To use slskd, see [slskd downloads](#slskd-downloads) for the shared-folder setup, then add its web address and a read/write API key under **Settings → Connections → slskd**. Set the playlist and album quality presets under **Settings → Quality** and save them there; test slskd and save its account details under **Connections**.
+To use slskd, see [slskd downloads](#slskd-downloads) for the shared-folder setup, then add its web address and a read/write API key under **Settings → Connections → slskd**. Set the playlist quality preset under **Settings → Quality** and save it there; test slskd and save its account details under **Connections**.
 
 Crate has to be running for scheduled runs to happen.
 
@@ -120,8 +120,8 @@ The key is saved in `settings.json` with your other accounts and never shown on 
 
 After each run, Crate makes a playlist of a couple of songs per pick, so you can hear them without leaving the page. Under **Settings → Preview playlists**, choose **YouTube (yt-dlp)** or **slskd** as the track source. With slskd, Crate searches for each selected song, downloads one matching track, and moves it into Crate's temporary playlist folder. The default **Lossy, up to 320 kbps** preset avoids large FLAC preview files; **Best available, including FLAC** is also available.
 
-1. The songs are each album's most-played on ListenBrainz (this needs your ListenBrainz token). When ListenBrainz knows too little about an album, Crate takes its tracklist from MusicBrainz; YouTube views help rank it when YouTube is the selected source.
-2. With YouTube selected, yt-dlp finds each song, skipping live versions, covers and videos whose length doesn't match the album version, and downloads only the audio (Opus or AAC, about 130 kbps). With slskd selected, Crate searches for that track and selects a matching audio file within the configured quality preset.
+1. Crate ranks songs by ListenBrainz listen counts using the artist IDs saved with your picks. When there are too few ranked songs, it ranks the album's MusicBrainz tracklist by recording listen counts or YouTube views. If metadata lookups fail, slskd can supply the album's tracklist. Generic intros, outros, interludes and alternate versions are excluded from preview selection.
+2. With YouTube selected, yt-dlp finds each song, skipping live versions, covers and videos whose length doesn't match the album version, and downloads only the audio (Opus or AAC, about 130 kbps). With slskd selected, Crate searches for that track and prefers peers with available upload slots within the configured quality preset. Preview transfers that fail, queue for 20 seconds, or stall for 25 seconds are retried with another peer. Crate limits each song to four peers and a 90-second retry budget, then continues with the next track.
 3. The audio and a `playlist.json` go in `previews/<run>/`. Nothing is added to Navidrome.
 
 To turn downloads off, untick **Download preview songs after each run** under **Settings → Preview playlists**. Runs then skip yt-dlp entirely, each pick gets a YouTube search link in place of **▶ Play**, and playlists already made are kept. With downloads on, the YouTube link only shows for albums no previews were found for.
@@ -133,7 +133,7 @@ A playlist takes a few minutes to build, and the page shows songs as they arrive
 Crate offers two separate slskd actions:
 
 - **Playlist tracks** are short term preview files. Choose slskd as the playlist source and set the preview quality preset. Crate downloads only the individual tracks selected for the playlist, then moves them from the temporary `Crate Previews` folder into its own `previews/` data folder. If your music library scans all of slskd's downloads, exclude `Crate Previews` so it doesn't pick up a track during this brief handoff.
-- **Download album** queues the matching audio files from one album folder. Its quality preset is independent, and the destination is a separate relative folder inside slskd's downloads directory (default `Crate Albums`). The album stays there; Crate does not move it.
+- **Search slskd** starts an album search in slskd so you can choose the files and download the album manually. Crate leaves these searches available for review and removes the searches and temporary folders used for its automatic previews.
 
 For playlist tracks, Crate must be able to read and move completed files. Mount the same host downloads folder into both Docker containers at the same container path (`/app/downloads`, as in Aurral). In a `.env` file next to Crate's compose file, set `SLSKD_DOWNLOADS_PATH` to that host folder; it appears inside Crate as `/app/downloads`. For example:
 
@@ -143,7 +143,7 @@ SLSKD_DOWNLOADS_PATH=/srv/slskd/downloads
 
 Then mount that same host folder into slskd at `/app/downloads` (for example, `/srv/slskd/downloads:/app/downloads` in slskd's compose file), and set **Shared slskd folder path inside Crate** to `/app/downloads`. This setting only tells Crate where the shared folder is mounted; it does not change slskd's configured download path. Ensure your local Crate compose file includes the volume mapping shown in `docker-compose.example.yml`. The default bind path `./slskd-downloads` is only a placeholder unless slskd uses that same host folder.
 
-Full album downloads do not need the folder mounted into Crate; slskd queues them under the configured album destination. Results are chosen automatically from one matching album directory, so check the queued files in slskd after pressing **Download album**.
+Manual album searches do not need the shared folder mounted into Crate. Open slskd after pressing **Search slskd** and choose the files you want to download.
 
 YouTube changes often, and an old yt-dlp stops working. The Docker image and `crate.service.example` both check for a newer yt-dlp every time Crate starts (`uv run --upgrade-package yt-dlp app.py`); do the same if you start Crate by hand.
 

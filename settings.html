@@ -203,14 +203,11 @@
 
   <section id="quality" aria-labelledby="qualityHead">
     <h2 id="qualityHead">Download quality</h2>
-    <p class="hint">Choose how much space playlist previews and full album downloads use when slskd is the active download client.</p>
+    <p class="hint">Choose the quality of preview tracks downloaded through slskd.</p>
     <form id="qualityForm">
       <div class="fields">
         <label class="field">Playlist track quality
           <select id="previewQuality"><option value="lossy_320">Lossy, up to 320 kbps</option><option value="best">Best available, including FLAC</option></select>
-        </label>
-        <label class="field">Full album quality
-          <select id="albumQuality"><option value="best">Best available, including FLAC</option><option value="lossy_320">Lossy, up to 320 kbps</option></select>
         </label>
       </div>
       <div class="row">
@@ -314,14 +311,13 @@
 
       <details class="account account-details" data-service="slskd">
         <summary>slskd <small>optional</small></summary>
-        <p class="hint">Use an API key with read/write access. Crate can fetch playlist tracks or queue a full album when you press its button.
+        <p class="hint">Use an API key with read/write access. Crate can fetch playlist tracks or start an album search for you to review in slskd.
           The path below only tells Crate where the shared slskd downloads folder is mounted; it does not change slskd’s download path.
           Crate uses the mount to move completed playlist tracks into its own preview storage. Full albums remain in slskd’s downloads folder.</p>
         <div class="fields">
           <label class="field">Address <input name="url" type="url" placeholder="http://192.168.1.10:5030" spellcheck="false"></label>
           <label class="field">API key <span class="with-btn"><input name="api_key" type="password" autocomplete="new-password" spellcheck="false"></span></label>
           <label class="field">Shared slskd folder path inside Crate <input name="downloads_path" placeholder="/app/downloads" spellcheck="false"></label>
-          <label class="field">Full album subfolder in slskd downloads <input name="album_destination" placeholder="Crate Albums" spellcheck="false"></label>
         </div>
         <div class="row"><button class="ghost" type="button" data-test>Test</button><span class="msg" role="status"></span></div>
       </details>
@@ -458,7 +454,7 @@
   let acctDirty = false;
   let qualityDirty = false;
   let savedPreviewSource = "youtube";
-  let savedQuality = { preview: "lossy_320", album: "best" };
+  let savedQuality = { preview: "lossy_320" };
 
   function showAccounts(s) {
     $("#scrobbleOn").checked = s.scrobble;
@@ -470,10 +466,8 @@
     modelDefaults = s.model_defaults;
     savedQuality = {
       preview: s.slskd.preview_quality || "lossy_320",
-      album: s.slskd.album_quality || "best",
     };
     $("#previewQuality").value = savedQuality.preview;
-    $("#albumQuality").value = savedQuality.album;
     qualityDirty = false;
     say($("#qualityMsg"), "");
     for (const box of accountBoxes()) {
@@ -581,7 +575,6 @@
       body.slskd = {
         ...(body.slskd || {}),
         preview_quality: $("#previewQuality").value,
-        album_quality: $("#albumQuality").value,
       };
     }
     return body;
@@ -615,7 +608,7 @@
   window.addEventListener("beforeunload", (e) => { if (acctDirty || qualityDirty) e.preventDefault(); });
 
   $("#qualityForm").addEventListener("change", () => {
-    qualityDirty = $("#previewQuality").value !== savedQuality.preview || $("#albumQuality").value !== savedQuality.album;
+    qualityDirty = $("#previewQuality").value !== savedQuality.preview;
     say($("#qualityMsg"), qualityDirty ? "Unsaved changes" : "");
   });
   $("#qualityForm").addEventListener("submit", async (e) => {
@@ -625,12 +618,10 @@
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slskd: {
           preview_quality: $("#previewQuality").value,
-          album_quality: $("#albumQuality").value,
         } }),
       });
       savedQuality = {
         preview: saved.slskd.preview_quality || "lossy_320",
-        album: saved.slskd.album_quality || "best",
       };
       qualityDirty = false;
       say($("#qualityMsg"), "Saved.");

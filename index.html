@@ -489,16 +489,16 @@
         if (slskdEnabled) {
           const message = Object.assign(document.createElement("span"), { className: "slskd-message" });
           message.setAttribute("role", "status");
-          const downloadAlbum = Object.assign(document.createElement("button"), { className: "link", textContent: "Download album" });
-          downloadAlbum.type = "button";
-          downloadAlbum.title = `Search for and queue the full album ${artist} — ${album} in slskd`;
-          downloadAlbum.onclick = async () => {
-            downloadAlbum.disabled = true;
-            downloadAlbum.textContent = "Finding album…";
+          const search = Object.assign(document.createElement("button"), { className: "link", textContent: "Search slskd" });
+          search.type = "button";
+          search.title = `Search slskd for ${artist} — ${album}`;
+          search.onclick = async () => {
+            search.disabled = true;
+            search.textContent = "Searching…";
             message.textContent = "";
             message.classList.remove("error");
             try {
-              const result = await api("/api/slskd/download-album", {
+              const result = await api("/api/slskd/search", {
                 method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ artist, album }),
               });
@@ -507,11 +507,11 @@
               message.textContent = e.message;
               message.classList.add("error");
             } finally {
-              downloadAlbum.textContent = "Download album";
-              downloadAlbum.disabled = false;
+              search.textContent = "Search slskd";
+              search.disabled = false;
             }
           };
-          cell.append(downloadAlbum, message);
+          cell.append(search, message);
         }
       });
       addMarkButtons(table, ai, bi);
@@ -833,15 +833,17 @@
   let playlistTimer = null;
   let queue = null;         // what the player is playing: { name, tracks, i }
   const audio = $("#audio");
-  const previewUrl = (name, file) => `/api/previews/${encodeURIComponent(name)}/${encodeURIComponent(file)}`;
+  const previewUrl = (name, track) => `/api/previews/${encodeURIComponent(name)}/${encodeURIComponent(track.file)}?v=${encodeURIComponent(track.version || "current")}`;
 
   async function loadPlaylist(name) {
     clearTimeout(playlistTimer);
     let pl;
-    try { pl = await api(`/api/picks/${encodeURIComponent(name)}/playlist`); }
+    try { pl = await api(`/api/picks/${encodeURIComponent(name)}/playlist`, { cache: "no-store" }); }
     catch { return; }
     if (name !== current || searching) return;  // the page moved on while this loaded
     playlist = { name, ...pl };
+    if (queue && queue.name === name && queue.tracks.some((t) =>
+      !pl.tracks.some((fresh) => fresh.file === t.file && fresh.version === t.version))) closePlayer();
     renderPreviewBar();
     renderSongs();
     addPlayLinks();
@@ -867,7 +869,7 @@
     $("#playAllBtn").hidden = !n;
     $("#playAllBtn").textContent = `▶ Play all${building ? " so far" : ""}`;
     $("#makePlaylistBtn").hidden = building || !downloadsOn;
-    $("#makePlaylistBtn").textContent = pl.state === "done" ? "Remake playlist" : "Make playlist";
+    $("#makePlaylistBtn").textContent = pl.interrupted ? "Continue playlist" : pl.state === "done" ? "Remake playlist" : "Make playlist";
     // Downloads off: no box for a list without previews; lists made earlier keep theirs
     $("#playlistBox").hidden = !downloadsOn && !n && !building;
   }
@@ -898,14 +900,19 @@
         row.dataset.i = i;
         row.innerHTML = `<button type="button"><span class="n">${i + 1}</span><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="t"></span></button>`;
         row.querySelector(".t").textContent = t.title;
-        row.querySelector("button").title = `${t.title} · ${t.artist}`;
+        const selectionSource = { listenbrainz: "ListenBrainz popularity", tracklist: "Album tracklist", "slskd-album": "slskd album tracklist" }[t.selection_source];
+        row.querySelector("button").title = `${t.title} · ${t.artist}${selectionSource ? ` · ${selectionSource}` : ""}`;
         row.querySelector("button").onclick = () => startQueue(pl.name, pl.tracks, i, g.key);
         return row;
       }));
       return li;
     });
     const note = (text) => Object.assign(document.createElement("li"), { className: "note", textContent: text });
-    for (const m of pl.missing) items.push(note(`Not found: ${m.album} · ${m.artist}`));
+    for (const m of pl.missing) {
+      const li = note(`Preview unavailable: ${m.album} · ${m.artist}`);
+      if (m.reason) li.title = m.reason;
+      items.push(li);
+    }
     for (const m of pl.skipped || []) items.push(note(`Left out, already marked: ${m.album} · ${m.artist}`));
     $("#songs").replaceChildren(...items);
     $("#songs").hidden = !items.length;
@@ -949,13 +956,16 @@
   function addPlayLinks() {
     $("#picks").querySelectorAll("tbody tr").forEach((tr) => {
       const key = tr.dataset.key, cell = tr.querySelector("td.listen");
-      if (!key || !cell || cell.querySelector(".play")) return;
+      if (!key || !cell) return;
       const i = playlist.tracks.findIndex((t) => markKey(t.artist, t.album) === key);
-      if (i < 0) return;
-      const b = Object.assign(document.createElement("button"), { className: "link play", textContent: "▶ Play" });
+      let b = cell.querySelector(".play");
+      if (i < 0) { b?.remove(); return; }
+      if (!b) {
+        b = Object.assign(document.createElement("button"), { className: "link play", textContent: "▶ Play" });
+        cell.append(b);
+      }
       b.setAttribute("aria-label", `Play previews from ${tr.dataset.album} by ${tr.dataset.artist}`);
       b.onclick = () => startQueue(playlist.name, playlist.tracks, i, key);
-      cell.append(b);
     });
     syncYouTube();
   }
@@ -978,7 +988,7 @@
 
   function playCurrent() {
     const t = queue.tracks[queue.i];
-    audio.src = previewUrl(queue.name, t.file);
+    audio.src = previewUrl(queue.name, t);
     audio.play().catch(() => {});
     $("#npTitle").textContent = `${t.title} — ${t.artist}`;
     $("#npSub").textContent = `From ${t.album} · ${queue.i + 1} of ${queue.tracks.length} · ${niceName(queue.name)}`;
@@ -1153,6 +1163,7 @@
   // Notice runs started by the schedule (or another tab), and keep "Next run" current.
   setInterval(() => {
     if (!poll) checkState().catch(() => {});
+    if (current && !searching && playlist?.state !== "building") loadPlaylist(current).catch(() => {});
     loadNextRun().catch(() => {});
   }, 60000);
 

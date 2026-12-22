@@ -38,6 +38,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
 import discover
+import previews
 
 BASE = pathlib.Path(__file__).resolve().parent
 DATA = pathlib.Path(os.environ.get("CRATE_DATA") or BASE).resolve()
@@ -619,27 +620,33 @@ class SlskdSearchIn(BaseModel):
     album: str
 
 
-@app.post("/api/slskd/download-album")
-def slskd_download_album(body: SlskdSearchIn):
-    """Queue the best matching full album into slskd's separate destination."""
+@app.post("/api/slskd/search")
+def slskd_search(body: SlskdSearchIn):
+    """Start an album search that the user can review in slskd."""
     artist, album = body.artist.strip(), body.album.strip()
     if not artist or not album or len(artist) > 300 or len(album) > 300:
         raise HTTPException(400, "Enter a valid artist and album.")
     cfg = read_settings()["slskd"]
     if not (cfg["url"] and cfg["api_key"]):
         raise HTTPException(409, "Set up slskd under Settings → Accounts first.")
-    client = None
     try:
-        import slskd_client
-        client = slskd_client.Client(cfg["url"], cfg["api_key"])
-        batch, count, destination = client.queue_album(artist, album, cfg["album_quality"], cfg["album_destination"])
-        return {"ok": True, "message": f"Queued {count} album files in slskd → {destination}.",
-                "batch": batch, "count": count, "destination": destination}
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-        raise HTTPException(502, f"Couldn't queue the slskd album download: {str(exc)[:300] or type(exc).__name__}")
-    finally:
-        if client:
-            client.close()
+        response = httpx.post(f"{cfg['url'].rstrip('/')}/api/v0/searches",
+                              headers={"X-API-Key": cfg["api_key"]},
+                              json={"searchText": f"{artist} {album}", "fileLimit": 10000,
+                                    "filterResponses": True, "responseLimit": 500, "searchTimeout": 15000},
+                              timeout=20)
+        if response.status_code in (401, 403):
+            raise HTTPException(502, "slskd rejected the API key. Check that it has read/write access.")
+        response.raise_for_status()
+        result = response.json()
+        return {"ok": True, "message": f"Searching slskd for {artist} — {album}.", "id": result.get("id")}
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, f"Couldn't start the slskd search: {str(exc)[:250] or type(exc).__name__}")
+
+
+@app.post("/api/slskd/download-album")
+def slskd_download_album(body: SlskdSearchIn):
+    raise HTTPException(410, "Use Search slskd to choose and download album files manually.")
 
 
 @app.get("/api/integrations")
@@ -795,20 +802,30 @@ def preview_dir(name):
 
 def build_playlist(name):
     """Download a run's preview songs. False if another build is already going."""
-    import previews
-
     if not playlist_lock.acquire(blocking=False):
         if (state["playlist"] or {}).get("name") == name and not state["playlist"]["total"]:
             state["playlist"] = None  # drop this run's placeholder; another build holds the lock
         return False
     slskd = None
+    completed = False
     try:
         path, _ = find_pick(name)
         folder = preview_dir(name)
-        shutil.rmtree(folder, ignore_errors=True)
+        resume = None
+        with contextlib.suppress(OSError, ValueError):
+            previous = json.loads((folder / "playlist.json").read_text())
+            if isinstance(previous, dict) and previous.get("state") == "building":
+                resume = previous
+        if resume is None:
+            shutil.rmtree(folder, ignore_errors=True)
         state["playlist"] = {"name": name, "done": 0, "total": 0}
         skip = {key for key, mark in read_marks().items() if mark in ("got", "pass")}
         accounts = read_settings()
+        pick_metadata = []
+        with contextlib.suppress(OSError, ValueError):
+            details = json.loads(path.with_suffix(".json").read_text())
+            if isinstance(details, dict):
+                pick_metadata = details.get("picks") or []
         if accounts["preview_source"] == "slskd":
             import slskd_client
             cfg = accounts["slskd"]
@@ -820,17 +837,27 @@ def build_playlist(name):
                 playlist={"name": name, "done": done, "total": total, **(detail or {})}
             ),
             slskd_client=slskd, slskd_quality=accounts["slskd"]["preview_quality"],
+            resume=resume, pick_metadata=pick_metadata,
         )
-        fetch_covers(name)
+        completed = True
     except Exception as exc:
-        (preview_dir(name)).mkdir(parents=True, exist_ok=True)
-        (preview_dir(name) / "playlist.json").write_text(json.dumps(
-            {"state": "failed", "error": str(exc)[-500:], "tracks": [], "missing": []}))
+        folder = preview_dir(name)
+        folder.mkdir(parents=True, exist_ok=True)
+        manifest = folder / "playlist.json"
+        failed = {"tracks": [], "missing": []}
+        with contextlib.suppress(OSError, ValueError):
+            saved = json.loads(manifest.read_text())
+            if isinstance(saved, dict):
+                failed.update(saved)
+        failed.update(state="failed", error=str(exc)[-500:])
+        manifest.write_text(json.dumps(failed))
     finally:
         if slskd:
             slskd.close()
         state["playlist"] = None
         playlist_lock.release()
+    if completed:
+        fetch_covers(name)
     return True
 
 
@@ -1083,7 +1110,14 @@ def get_playlist(name: str):
     if building:
         playlist.update(state="building", progress=building)
     elif playlist.get("state") == "building":
-        playlist.update(state="failed", error="Crate restarted before this playlist finished. Make the playlist again to retry.")
+        playlist.update(state="failed", error="Crate restarted before this playlist finished. Continue the playlist to download the remaining songs.",
+                        interrupted=True)
+    for track in playlist.get("tracks", []):
+        file = track.get("file", "")
+        if PREVIEW_FILE.fullmatch(file):
+            with contextlib.suppress(OSError):
+                stat = (preview_dir(name) / file).stat()
+                track["version"] = f"{stat.st_mtime_ns}-{stat.st_size}"
     return playlist
 
 
@@ -1215,7 +1249,7 @@ def get_preview(name: str, file: str):
         raise HTTPException(404, "No such preview.")
     media = {"webm": "audio/webm", "m4a": "audio/mp4", "mp4": "audio/mp4", "opus": "audio/ogg", "ogg": "audio/ogg",
              "mp3": "audio/mpeg", "aac": "audio/aac", "flac": "audio/flac", "wav": "audio/wav"}
-    return FileResponse(path, media_type=media[path.suffix[1:]])
+    return FileResponse(path, media_type=media[path.suffix[1:]], headers={"Cache-Control": "no-store"})
 
 
 if __name__ == "__main__":
