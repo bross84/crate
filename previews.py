@@ -7,6 +7,7 @@ album's MusicBrainz tracklist is ranked by YouTube views instead.
 Audio goes to previews/<run>/ with a playlist.json, and never touches Navidrome.
 """
 import json
+import math
 import pathlib
 import re
 import shutil
@@ -28,10 +29,25 @@ NOT_ALBUM_VERSION = re.compile(
     re.I,
 )
 FILLER_TRACK = re.compile(r"^(?:intro|outro|interlude|skit|segue|silence|untitled|hidden track)(?:\s+\d+)?$", re.I)
-# Loudness: rsgain measures each preview (EBU R128) and writes ReplayGain 2.0 tags. Browsers
-# ignore those tags, so the gain is saved in playlist.json too and the player applies it.
-LOUDNESS_TARGET = -18  # LUFS, the ReplayGain 2.0 reference level
+# Loudness: on import, rsgain measures each song (EBU R128) and ffmpeg rewrites it at
+# LOUDNESS_TARGET, so every player, the iPhone lock screen included, hears the playlist evened
+# out. A limiter keeps boosted songs under PEAK_CEILING. rsgain then writes standard ReplayGain 2.0
+# tags (-18 LUFS reference) to the result, for any player that reads them.
+LOUDNESS_TARGET = -14  # LUFS, the level Spotify and YouTube play at
+PEAK_CEILING = -1.0  # dBTP
+REPLAYGAIN_REFERENCE = -18  # LUFS
 RSGAIN_FORMATS = {".mp3", ".m4a", ".mp4", ".opus", ".ogg", ".oga", ".flac", ".wav", ".aiff", ".wv", ".ape"}
+# How each format is re-encoded. WebM becomes Ogg Opus, which rsgain can measure and tag.
+ENCODE = {
+    ".mp3": (".mp3", ["-c:a", "libmp3lame", "-q:a", "0", "-id3v2_version", "3"]),
+    ".m4a": (".m4a", ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]),
+    ".mp4": (".m4a", ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]),
+    ".webm": (".opus", ["-c:a", "libopus", "-b:a", "160k"]),
+    ".opus": (".opus", ["-c:a", "libopus", "-b:a", "160k"]),
+    ".ogg": (".ogg", ["-c:a", "libvorbis", "-q:a", "6"]),
+    ".flac": (".flac", ["-c:a", "flac"]),
+    ".wav": (".wav", ["-c:a", "pcm_s16le"]),
+}
 ALTERNATE_TRACK = re.compile(r"(?:[\[(]|[-–—])\s*(?:live|demo|remix|rehearsal|alternate take)\b|\s(?:demo|live version|alternate take)$", re.I)
 
 
@@ -236,20 +252,17 @@ def rank_by_views(artist, album, tracks):
     return ranked + [t for t in tracks if t[0] not in views]
 
 
-def loudness(path):
-    """Measure a song with rsgain and tag it. {"gain_db", "peak"}, or None when that can't be done.
-
-    Track gain only: a preview playlist mixes albums, so album gain would mean nothing here.
-    """
+def rsgain(path, tag=False):
+    """rsgain's track measurement: {"lufs", "gain_db", "peak"} (gain to -18 LUFS, true peak), or None."""
     path = pathlib.Path(path)
-    rsgain = shutil.which("rsgain")
-    if not rsgain or path.suffix.lower() not in RSGAIN_FORMATS:
+    binary = shutil.which("rsgain")
+    if not binary or path.suffix.lower() not in RSGAIN_FORMATS:
         return None
     try:
         result = subprocess.run(
-            [rsgain, "custom", "--tagmode=i", f"--loudness={LOUDNESS_TARGET}", "--true-peak",
-             "--clip-mode=p", "--output", "--quiet", str(path)],
-            capture_output=True, text=True, timeout=120,
+            [binary, "custom", f"--tagmode={'i' if tag else 's'}", f"--loudness={REPLAYGAIN_REFERENCE}",
+             "--true-peak", "--clip-mode=p", "--output", "--quiet", str(path)],
+            capture_output=True, text=True, timeout=300,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -257,14 +270,65 @@ def loudness(path):
         cols = line.split("\t")
         if len(cols) >= 4 and cols[0] == path.name:
             try:
-                return {"gain_db": round(float(cols[2]), 2), "peak": round(float(cols[3]), 6)}
+                return {"lufs": float(cols[1]), "gain_db": float(cols[2]), "peak": float(cols[3])}
             except ValueError:
                 return None
     return None
 
 
+def even_out(path):
+    """Rewrite a song at LOUDNESS_TARGET. Returns (file name, details for playlist.json).
+
+    The name changes only when WebM becomes Opus. Without ffmpeg or rsgain, or for a format
+    neither handles, the song is left as it is and the details are empty.
+    """
+    path = pathlib.Path(path)
+    ffmpeg = shutil.which("ffmpeg")
+    suffix, codec = ENCODE.get(path.suffix.lower(), (path.suffix, None))
+    if path.suffix.lower() == ".webm" and ffmpeg:  # rsgain can't read WebM: measure the Opus copy
+        opus = path.with_suffix(".opus")
+        if subprocess.run([ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-map", "0:a:0",
+                           "-map_metadata", "0", "-c:a", "copy", str(opus)], capture_output=True, timeout=300).returncode:
+            opus.unlink(missing_ok=True)
+            return path.name, {}
+        path.unlink()
+        path, suffix, codec = opus, *ENCODE[".opus"]
+    level = rsgain(path)
+    if not level:
+        return path.name, {}
+    gain = LOUDNESS_TARGET - level["lufs"]
+    if abs(gain) >= 0.5:
+        if not (ffmpeg and codec):
+            rsgain(path, tag=True)
+            return path.name, {}
+        filters = [f"volume={gain:.2f}dB"]
+        if 20 * math.log10(max(level["peak"], 1e-6)) + gain > PEAK_CEILING:
+            # alimiter works on sample peaks: aim half a dB lower to keep true peaks under the ceiling.
+            filters.append(f"alimiter=limit={10 ** ((PEAK_CEILING - 0.5) / 20):.4f}:level=0:attack=5:release=50")
+        tmp = path.with_name(f"{path.stem}.even{suffix}")
+        try:
+            done = subprocess.run(
+                [ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-map", "0:a:0",
+                 "-map_metadata", "0", "-af", ",".join(filters), *codec, str(tmp)],
+                capture_output=True, timeout=600,
+            ).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            done = False
+        if not done:
+            tmp.unlink(missing_ok=True)
+            rsgain(path, tag=True)
+            return path.name, {}
+        final = path.with_suffix(suffix)
+        tmp.replace(final)
+        if final != path:
+            path.unlink(missing_ok=True)
+        path = final
+    level = rsgain(path, tag=True) or level
+    return path.name, {"loudness": "even", "lufs": round(level["lufs"], 2), "peak": round(level["peak"], 6)}
+
+
 def normalize(folder):
-    """Measure every song in folder/playlist.json that has no gain yet. How many were measured."""
+    """Even out every song in folder/playlist.json that isn't yet. How many were done."""
     manifest = folder / "playlist.json"
     try:
         playlist = json.loads(manifest.read_text())
@@ -272,26 +336,27 @@ def normalize(folder):
         return 0
     if not isinstance(playlist, dict) or playlist.get("state") == "building":
         return 0
-    measured = 0
+    done = 0
     for track in playlist.get("tracks", []):
         file = folder / pathlib.Path(track.get("file", "")).name
-        if "gain_db" in track or not file.is_file():
+        if track.get("loudness") == "even" or not file.is_file():
             continue
-        level = loudness(file)
-        if level:
-            track.update(level)
-            measured += 1
-    if measured:
-        tmp = manifest.with_suffix(".tmp")
+        name, details = even_out(file)
+        if not details:
+            continue
+        track.pop("gain_db", None)
+        track.update(file=name, **details)
+        done += 1
+        tmp = manifest.with_suffix(".tmp")  # save as it goes, so a restart doesn't redo songs
         tmp.write_text(json.dumps(playlist, indent=1))
         tmp.replace(manifest)
-    return measured
+    return done
 
 
 def download(video_id, dest_stem):
     opts = {
         "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
-        # AAC first: rsgain can measure and tag it, and it can't tag WebM.
+        # AAC first: rsgain can't read WebM, so WebM has to be converted to Opus before measuring.
         "retries": 3, "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
         "outtmpl": f"{dest_stem}.%(ext)s",
         "js_runtimes": {"node": {}},
@@ -422,8 +487,11 @@ def build(picks_md, folder, token, songs_per_album=SONGS_PER_ALBUM, skip=(), pro
                 if not file:
                     continue
                 progress(n, len(picks), {"artist": artist, "album": album, "track": title,
-                                         "stage": "Measuring loudness"})
-                level = loudness(folder / file) or {}
+                                         "stage": "Evening out loudness"})
+                try:
+                    file, level = even_out(folder / file)
+                except Exception:  # an odd file plays as downloaded rather than losing the song
+                    level = {}
                 playlist["tracks"].append({
                     "artist": artist, "album": album, "title": title, "file": file,
                     "video_id": video.get("id") if video else None, "picked_by": source,

@@ -1253,7 +1253,7 @@ def get_preview(name: str, file: str):
 
 
 def normalize_previews():
-    """Measure loudness for songs in playlists made before Crate used rsgain."""
+    """Even out the loudness of songs in playlists made before Crate did it on import."""
     if not shutil.which("rsgain") or not PREVIEWS.is_dir():
         return
     for folder in sorted(PREVIEWS.iterdir()):
@@ -1262,7 +1262,7 @@ def normalize_previews():
         with playlist_lock:  # never alongside a build writing the same playlist.json
             with contextlib.suppress(Exception):
                 if measured := previews.normalize(folder):
-                    print(f"Measured loudness for {measured} preview songs in {folder.name}")
+                    print(f"Evened out loudness for {measured} preview songs in {folder.name}")
 
 
 if __name__ == "__main__":

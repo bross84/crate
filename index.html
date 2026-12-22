@@ -986,25 +986,8 @@
     playCurrent();
   }
 
-  // Loudness: Crate measures each song with rsgain and saves its ReplayGain track gain. Browsers
-  // don't read ReplayGain tags, so the player turns loud songs down by that much. Quieter songs
-  // play at full volume, since an <audio> element can't go above it. Moving the volume slider
-  // sets your own level, and every song's gain is applied on top of it.
-  let userVolume = 1, gainFactor = 1, appliedVolume = null;
-  function applyGain(t) {
-    gainFactor = typeof t.gain_db === "number" ? Math.min(1, 10 ** (t.gain_db / 20)) : 1;
-    appliedVolume = Math.min(1, userVolume * gainFactor);
-    audio.volume = appliedVolume;
-  }
-  audio.addEventListener("volumechange", () => {
-    if (appliedVolume !== null && Math.abs(audio.volume - appliedVolume) < 0.001) return;  // our own change
-    userVolume = Math.min(1, audio.volume / gainFactor);
-    appliedVolume = audio.volume;
-  });
-
   function playCurrent() {
     const t = queue.tracks[queue.i];
-    applyGain(t);
     audio.src = previewUrl(queue.name, t);
     audio.play().catch(() => {});
     $("#npTitle").textContent = `${t.title} — ${t.artist}`;
